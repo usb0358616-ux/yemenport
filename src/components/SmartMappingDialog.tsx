@@ -81,7 +81,8 @@ export const SmartMappingDialog: React.FC<SmartMappingDialogProps> = ({
         'seizure': 'المضبوطات والجوازات',
         'refugee': 'شؤون اللاجئين',
         'migrant': 'المهاجرين غير النظاميين',
-        'permit': 'تصاريح التنقل'
+        'permit': 'تصاريح التنقل',
+        'correspondence': 'المكاتبات وإقرارات التسليم'
       };
 
       for (let i = 0; i < filesData.length; i++) {
@@ -101,7 +102,13 @@ export const SmartMappingDialog: React.FC<SmartMappingDialogProps> = ({
             if (synMatch.target !== 'ignore') {
               fileMap[col] = synMatch.target;
             } else {
-              unmappedCols.push(col);
+              const colSamples = (file.sampleRows || []).map((r: any) => (r ? r[col] : undefined));
+              const inferred = brain.inferFieldFromValueAndContext(col, colSamples);
+              if (inferred.field !== 'ignore' && inferred.confidence >= 0.7) {
+                fileMap[col] = inferred.field === 'country' ? 'nationality' : inferred.field;
+              } else {
+                unmappedCols.push(col);
+              }
             }
           }
         });
@@ -173,8 +180,8 @@ export const SmartMappingDialog: React.FC<SmartMappingDialogProps> = ({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-4xl w-[95vw] h-[92dvh] max-h-[92dvh] p-0 flex flex-col overflow-hidden" dir="rtl">
-        <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 shrink-0">
+      <DialogContent className="max-w-4xl w-[95vw] max-h-[92dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region" dir="rtl">
+        <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20">
           <div className="flex items-center gap-3">
             <div className="bg-primary/10 p-2 sm:p-2.5 rounded-2xl text-primary shrink-0">
               <Sparkles className="h-5 w-5 sm:h-6 sm:w-6 animate-pulse text-amber-500" />
@@ -188,7 +195,7 @@ export const SmartMappingDialog: React.FC<SmartMappingDialogProps> = ({
           </div>
         </DialogHeader>
 
-        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden adaptive-scroll-region p-4 sm:p-5">
+        <div className="p-4 sm:p-5">
           {isLoading ? (
             <div className="py-20 flex flex-col items-center justify-center gap-4">
               <div className="h-12 w-12 rounded-full border-4 border-primary border-t-transparent animate-spin"></div>
@@ -242,6 +249,7 @@ export const SmartMappingDialog: React.FC<SmartMappingDialogProps> = ({
                       <option value="شؤون اللاجئين">شؤون اللاجئين وتصاريح (UNHCR)</option>
                       <option value="المهاجرين غير النظاميين">المهاجرين غير النظاميين</option>
                       <option value="تصاريح التنقل">تصاريح التنقل الداخلي</option>
+                      <option value="المكاتبات وإقرارات التسليم">المكاتبات وإقرارات التسليم</option>
                       <option value="البلاغات">بلاغات الضبط</option>
                     </select>
                   </div>
@@ -269,14 +277,14 @@ export const SmartMappingDialog: React.FC<SmartMappingDialogProps> = ({
                 </div>
               </div>
 
-              {/* Adaptive Mapping Table -> Vertical Cards on Mobile, Grid on Desktop */}
-              <div className="border border-slate-200 rounded-2xl overflow-hidden bg-white shadow-xs">
-                <div className="hidden md:grid bg-slate-100 px-4 py-3 border-b border-slate-200 grid-cols-12 text-xs font-bold text-slate-700 sticky top-0 z-10">
+              {/* Adaptive Mapping Table -> Vertical Cards on Mobile, Grid on Desktop (In-flow scrolling) */}
+              <div className="border border-slate-200 rounded-2xl bg-white shadow-xs overflow-x-auto adaptive-scroll-region">
+                <div className="hidden md:grid bg-slate-100 px-4 py-3 border-b border-slate-200 grid-cols-12 text-xs font-bold text-slate-700">
                   <div className="col-span-4">عمود الملف الأصلي</div>
                   <div className="col-span-3">عينة من البيانات</div>
                   <div className="col-span-5">الحقل المستهدف في قاعدة البيانات (اختر أو عدّل)</div>
                 </div>
-                <div className="divide-y divide-slate-100 max-h-[42dvh] overflow-y-auto adaptive-scroll-region">
+                <div className="divide-y divide-slate-100">
                   {currentFile.columns.map((col) => {
                     const nonEmptySampleRow = currentFile.sampleRows.find((r) => r && r[col] !== undefined && r[col] !== null && String(r[col]).trim() !== '');
                     const sampleVal = nonEmptySampleRow ? nonEmptySampleRow[col] : '-';
@@ -321,7 +329,7 @@ export const SmartMappingDialog: React.FC<SmartMappingDialogProps> = ({
           )}
         </div>
 
-        <DialogFooter className="p-3.5 sm:p-4 border-t border-slate-200 bg-slate-50/95 backdrop-blur-xs shrink-0 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+        <DialogFooter className="p-3.5 sm:p-4 border-t border-slate-200 bg-slate-50 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
           <Button variant="outline" onClick={onClose} className="rounded-xl w-full sm:w-auto">
             إلغاء
           </Button>

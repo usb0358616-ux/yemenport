@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  BrainCircuit,
   Calendar,
   CheckCircle2,
   ClipboardEdit,
@@ -16,6 +17,8 @@ import { Button } from './ui/button';
 import { Badge } from './ui/badge';
 import { InsightFileItem } from './InsightSuggestionView';
 import { formatParsedDate, sanitizeExtractedArabicName, splitFullName } from '../lib/localDocumentParser';
+import { extractAndValidatePersonName, isPlausiblePersonName, toWesternDigits } from '../lib/nameSanitizer';
+import { brain } from '../lib/LearningBrainService';
 import { cleanArabicText } from '../lib/storage';
 
 interface ImportPreviewReviewPaneProps {
@@ -46,6 +49,8 @@ function recordNeedsAttention(rec: any): { needsReview: boolean; reasons: string
   );
   if (!name || name.split(/\s+/).filter(Boolean).length < 2) {
     reasons.push('الاسم غير مكتمل');
+  } else if (/\d/.test(toWesternDigits(name)) || !isPlausiblePersonName(name, 2)) {
+    reasons.push('أرقام أو نص غير اسمي في الاسم');
   }
   if (SUSPICIOUS_NOISE_REGEX.test(name)) {
     reasons.push('يحتوي عبارة جدولية');
@@ -69,8 +74,26 @@ export const ImportPreviewReviewPane: React.FC<ImportPreviewReviewPaneProps> = (
   const [filterMode, setFilterMode] = useState<'all' | 'attention' | 'edited'>('all');
   const [customNoisePhrase, setCustomNoisePhrase] = useState('');
   const [editedIndices, setEditedIndices] = useState<Set<number>>(new Set());
+  const [learnedFromEditsCount, setLearnedFromEditsCount] = useState(0);
+  const baselineSnapshotRef = useRef<{ fileId: string; rows: any[] }>({ fileId: '', rows: [] });
 
   const records = selectedFile?.records || [];
+
+  useEffect(() => {
+    if (!selectedFile) return;
+    if (baselineSnapshotRef.current.fileId !== selectedFile.id) {
+      const sourceBaseline =
+        selectedFile.originalRecords && selectedFile.originalRecords.length > 0
+          ? selectedFile.originalRecords
+          : selectedFile.records || [];
+      baselineSnapshotRef.current = {
+        fileId: selectedFile.id,
+        rows: sourceBaseline.map(r => ({ ...r }))
+      };
+      setEditedIndices(new Set());
+      setLearnedFromEditsCount(0);
+    }
+  }, [selectedFile]);
 
   const stats = useMemo(() => {
     let attentionCount = 0;
@@ -193,14 +216,50 @@ export const ImportPreviewReviewPane: React.FC<ImportPreviewReviewPaneProps> = (
   };
 
   const handleQuickStripNameNoise = (index: number, rawName: string) => {
-    const cleaned = sanitizeExtractedArabicName(rawName) || cleanArabicText(rawName);
-    updateSingleRecord(index, { fullName: cleaned });
+    const rec = records[index] || {};
+    const validated = extractAndValidatePersonName(rawName, { allowEnglish: true });
+    const cleaned =
+      validated.fullName || sanitizeExtractedArabicName(rawName) || cleanArabicText(rawName);
+    const patch: Record<string, any> = { fullName: cleaned };
+    if (validated.extractedEmbeddedId && !rec.idNumber) {
+      patch.idNumber = validated.extractedEmbeddedId;
+    }
+    updateSingleRecord(index, patch);
+  };
+
+  const learnFromSingleRowBlur = (index: number) => {
+    const baseRow = baselineSnapshotRef.current.rows[index];
+    const currentRow = records[index];
+    if (!baseRow || !currentRow) return;
+    const learned = brain.learnFromRecordRevision(baseRow, currentRow);
+    if (learned > 0) {
+      setLearnedFromEditsCount(prev => prev + learned);
+      baselineSnapshotRef.current.rows[index] = { ...currentRow };
+    }
+  };
+
+  const learnAllPendingRevisions = () => {
+    let totalLearned = 0;
+    const baseRows = baselineSnapshotRef.current.rows;
+    records.forEach((cur, idx) => {
+      const orig = baseRows[idx];
+      if (!orig) return;
+      const learned = brain.learnFromRecordRevision(orig, cur);
+      if (learned > 0) {
+        totalLearned += learned;
+        baseRows[idx] = { ...cur };
+      }
+    });
+    if (totalLearned > 0) {
+      setLearnedFromEditsCount(prev => prev + totalLearned);
+    }
+    return totalLearned;
   };
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-white dark:bg-slate-900 overflow-hidden" dir="rtl">
+    <div className="flex flex-col bg-white dark:bg-slate-900" dir="rtl">
       {/* Top Toolbar: Review Header & NLP Cleaner Bar */}
-      <div className="p-3.5 sm:p-5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 space-y-3 shrink-0">
+      <div className="p-3.5 sm:p-5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
@@ -220,6 +279,12 @@ export const ImportPreviewReviewPane: React.FC<ImportPreviewReviewPaneProps> = (
               ) : (
                 <Badge className="bg-emerald-600 text-white border-none text-[10px] font-bold">
                   السجلات نظيفة ومكتملة
+                </Badge>
+              )}
+              {learnedFromEditsCount > 0 && (
+                <Badge className="bg-indigo-600 text-white border-none text-[10px] font-bold gap-1">
+                  <BrainCircuit className="h-3 w-3" />
+                  تعلّم الدماغ {learnedFromEditsCount} تصحيح جديد
                 </Badge>
               )}
             </div>
@@ -336,7 +401,7 @@ export const ImportPreviewReviewPane: React.FC<ImportPreviewReviewPaneProps> = (
       </div>
 
       {/* Main Editable Review List / Table */}
-      <div className="flex-1 min-h-0 overflow-y-auto adaptive-scroll-region p-3 sm:p-5">
+      <div className="p-3 sm:p-5">
         {filteredEntries.length === 0 ? (
           <div className="py-16 text-center text-slate-400 text-xs font-bold">
             لا توجد سجلات مطابقة لمعايير البحث أو التصفية الحالية.
@@ -393,6 +458,7 @@ export const ImportPreviewReviewPane: React.FC<ImportPreviewReviewPaneProps> = (
                           type="text"
                           value={displayName}
                           onChange={e => updateSingleRecord(originalIndex, { fullName: e.target.value })}
+                          onBlur={() => learnFromSingleRowBlur(originalIndex)}
                           placeholder="أدخل الاسم الكامل..."
                           className="flex-1 px-2.5 py-1.5 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 outline-none focus:border-primary"
                         />
@@ -455,6 +521,7 @@ export const ImportPreviewReviewPane: React.FC<ImportPreviewReviewPaneProps> = (
                           type="text"
                           value={String(rec.destination || '')}
                           onChange={e => updateSingleRecord(originalIndex, { destination: e.target.value })}
+                          onBlur={() => learnFromSingleRowBlur(originalIndex)}
                           className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 outline-none focus:border-primary"
                         />
                       </div>
@@ -464,11 +531,11 @@ export const ImportPreviewReviewPane: React.FC<ImportPreviewReviewPaneProps> = (
               })}
             </div>
 
-            {/* Desktop Editable Table */}
-            <div className="hidden md:block border border-slate-200 dark:border-slate-700 rounded-2xl overflow-hidden bg-white dark:bg-slate-900 shadow-xs">
-              <div className="overflow-x-auto">
+            {/* Desktop Editable Table (No sticky thead) */}
+            <div className="hidden md:block border border-slate-200 dark:border-slate-700 rounded-2xl bg-white dark:bg-slate-900 shadow-xs">
+              <div className="overflow-x-auto adaptive-scroll-region">
                 <table className="w-full text-right text-xs border-collapse">
-                  <thead className="bg-slate-100/90 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-black border-b border-slate-200 dark:border-slate-700 sticky top-0 z-10">
+                  <thead className="bg-slate-100/90 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-black border-b border-slate-200 dark:border-slate-700">
                     <tr>
                       <th className="p-2.5 w-12 text-center">#</th>
                       <th className="p-2.5 min-w-[230px]">الاسم الكامل (قابل للتعديل)</th>
@@ -516,6 +583,7 @@ export const ImportPreviewReviewPane: React.FC<ImportPreviewReviewPaneProps> = (
                                 type="text"
                                 value={displayName}
                                 onChange={e => updateSingleRecord(originalIndex, { fullName: e.target.value })}
+                                onBlur={() => learnFromSingleRowBlur(originalIndex)}
                                 placeholder="أدخل الاسم الكامل..."
                                 className={`w-full px-2.5 py-1.5 text-xs font-bold rounded-lg border outline-none transition-colors ${
                                   attention.needsReview
@@ -606,6 +674,7 @@ export const ImportPreviewReviewPane: React.FC<ImportPreviewReviewPaneProps> = (
                               type="text"
                               value={String(rec.destination || '')}
                               onChange={e => updateSingleRecord(originalIndex, { destination: e.target.value })}
+                              onBlur={() => learnFromSingleRowBlur(originalIndex)}
                               className="w-full px-2 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 outline-none focus:border-primary"
                             />
                           </td>
@@ -630,8 +699,8 @@ export const ImportPreviewReviewPane: React.FC<ImportPreviewReviewPaneProps> = (
         )}
       </div>
 
-      {/* Review Stage Pinned Footer */}
-      <div className="p-3.5 sm:p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/95 dark:bg-slate-900/95 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shrink-0">
+      {/* Review Stage Footer (scrolls with container) */}
+      <div className="p-3.5 sm:p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 min-w-0">
           <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
           <span className="truncate">
@@ -652,7 +721,10 @@ export const ImportPreviewReviewPane: React.FC<ImportPreviewReviewPaneProps> = (
             type="button"
             size="sm"
             disabled={isSaving || records.length === 0}
-            onClick={() => onApproveAndSaveFile(selectedFile)}
+            onClick={() => {
+              learnAllPendingRevisions();
+              onApproveAndSaveFile(selectedFile);
+            }}
             className="rounded-xl font-black text-xs h-9 px-4 bg-emerald-600 hover:bg-emerald-700 text-white shadow-md gap-1.5"
           >
             <span>اعتماد وحفظ ({records.length} سجل)</span>

@@ -10,8 +10,19 @@ import {
   detectSuggestedDepartment,
   cleanKey
 } from './smartFieldMatcher';
+import {
+  toWesternDigits,
+  sanitizeExtractedArabicName,
+  extractAndValidatePersonName,
+  splitFullNameParts,
+  isRepeatedHeaderRow,
+  isValidPassportOrDocNumber,
+  isStrictValidPersonRecord
+} from './nameSanitizer';
+import { brain } from './LearningBrainService';
 
 export type { ExtractedTravelerData };
+export { toWesternDigits, sanitizeExtractedArabicName, extractAndValidatePersonName };
 
 // Configure local worker strictly offline
 if (typeof window !== 'undefined') {
@@ -38,24 +49,9 @@ export interface ReconciliationRecord {
   selected: boolean;
 }
 
-// Split full Arabic name into standard parts
+// Split full Arabic name into standard parts (strictly rejects digits/noise)
 export function splitFullName(fullName: string) {
-  const cleaned = cleanArabicText(fullName);
-  const parts = cleaned.split(/\s+/).filter(Boolean);
-  const firstName = parts[0] || '';
-  const lastName = parts.length > 1 ? parts[parts.length - 1] : '';
-  const middle = parts.slice(1, -1);
-  const secondName = middle[0] || '';
-  const thirdName = middle[1] || '';
-  const fourthName = middle[2] || '';
-  return { firstName, secondName, thirdName, fourthName, lastName };
-}
-
-// Normalize Arabic-Indic (٠-٩) & Eastern Arabic-Indic (۰-۹) digits to Western ASCII digits
-export function toWesternDigits(val: string): string {
-  return String(val || '')
-    .replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
-    .replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
+  return splitFullNameParts(fullName);
 }
 
 /**
@@ -322,7 +318,60 @@ export async function parseExcelLocally(
 
     // O(columns * synonyms) ONCE per sheet instead of repeating per row
     const plan = buildSheetColumnPlan(headers);
-    const colIdx = plan.colByField;
+    const colIdx = { ...plan.colByField };
+
+    // Local Brain enhancement: verify & enrich unmapped or ambiguous columns using actual cell value signatures
+    const sampleDataRows = rawRows.slice(headerRowIndex + 1, headerRowIndex + 26);
+    for (let c = 0; c < headers.length; c++) {
+      const colSamples = sampleDataRows
+        .map(row => (Array.isArray(row) ? row[c] : undefined))
+        .filter(v => v !== undefined && v !== null && String(v).trim() !== '');
+      if (colSamples.length === 0) continue;
+
+      const learnedColPred = brain.predictField(headers[c]);
+      if (!plan.matchedIndices.has(c)) {
+        const inferred =
+          learnedColPred && learnedColPred !== 'ignore'
+            ? { field: learnedColPred, confidence: 0.9 }
+            : brain.inferFieldFromValueAndContext(headers[c], colSamples);
+
+        const targetField = inferred.field === 'nationality' ? 'country' : inferred.field === 'additionalInfo' ? 'notes' : inferred.field;
+        if (
+          targetField &&
+          targetField !== 'ignore' &&
+          inferred.confidence >= 0.65 &&
+          targetField in FIELD_SYNONYMS &&
+          colIdx[targetField as keyof typeof FIELD_SYNONYMS] === undefined
+        ) {
+          colIdx[targetField as keyof typeof FIELD_SYNONYMS] = c;
+          plan.matchedIndices.add(c);
+        } else if (targetField === 'fullName' && colIdx.name === undefined && inferred.confidence >= 0.72) {
+          colIdx.name = c;
+          plan.matchedIndices.add(c);
+        }
+      }
+    }
+
+    // Safety guard: if matched `name` column actually contains only numbers/codes while another column has human names, swap to true name column
+    if (colIdx.name !== undefined && sampleDataRows.length > 0) {
+      const currentNameSamples = sampleDataRows
+        .map(r => (Array.isArray(r) ? r[colIdx.name!] : ''))
+        .filter(Boolean);
+      const validCurrentNames = currentNameSamples.filter(v => extractAndValidatePersonName(String(v), { allowEnglish: true }).isValid).length;
+      if (currentNameSamples.length >= 2 && validCurrentNames === 0) {
+        for (let c = 0; c < headers.length; c++) {
+          if (c === colIdx.name) continue;
+          const altSamples = sampleDataRows.map(r => (Array.isArray(r) ? r[c] : '')).filter(Boolean);
+          const validAlt = altSamples.filter(v => extractAndValidatePersonName(String(v), { allowEnglish: true, requireTwoWords: true }).isValid).length;
+          if (validAlt >= Math.max(2, Math.floor(altSamples.length * 0.5))) {
+            colIdx.name = c;
+            plan.matchedIndices.add(c);
+            break;
+          }
+        }
+      }
+    }
+
     const unmappedIndices: number[] = [];
     for (let c = 0; c < headers.length; c++) {
       if (!plan.matchedIndices.has(c)) {
@@ -372,8 +421,8 @@ export async function parseExcelLocally(
       }
       if (!hasData) continue;
 
-      // Skip Excel footer summary / total rows (e.g. إجمالي، المجموع، Total)
-      if (isSummaryOrTotalRow(rowArr)) continue;
+      // Skip Excel footer summary / total rows OR repeated mid-sheet header rows
+      if (isSummaryOrTotalRow(rowArr) || isRepeatedHeaderRow(rowArr)) continue;
 
       // 0. Serial Index (م)
       const rawSerial = toWesternDigits(readStr(rowArr, 'serialNumber'));
@@ -382,32 +431,44 @@ export async function parseExcelLocally(
       // Optional Passport Name read upfront so it can populate fullName if primary name col is absent
       const passportNameRaw = cleanArabicText(readStr(rowArr, 'passportName'));
 
-      // A. Full Name or Individual Name Parts
-      let fullName = cleanArabicText(readStr(rowArr, 'name'));
-      const fName = !fullName ? cleanArabicText(readStr(rowArr, 'firstName')) : '';
-      const sName = !fullName ? cleanArabicText(readStr(rowArr, 'secondName')) : '';
-      const tName = !fullName ? cleanArabicText(readStr(rowArr, 'thirdName')) : '';
-      const foName = !fullName ? cleanArabicText(readStr(rowArr, 'fourthName')) : '';
-      const lName = !fullName ? cleanArabicText(readStr(rowArr, 'lastName')) : '';
-      if (!fullName) {
-        fullName = [fName, sName, tName, foName, lName].filter(Boolean).join(' ');
+      // A. Full Name or Individual Name Parts (strictly sanitized to block digits/statuses/labels)
+      const rawNameCell = brain.applyLearnedHandwritingCorrections(cleanArabicText(readStr(rowArr, 'name')), 'fullName').text;
+      const rawPartsJoined = [
+        readStr(rowArr, 'firstName'),
+        readStr(rowArr, 'secondName'),
+        readStr(rowArr, 'thirdName'),
+        readStr(rowArr, 'fourthName'),
+        readStr(rowArr, 'lastName')
+      ]
+        .map(v => cleanArabicText(v))
+        .filter(Boolean)
+        .join(' ');
+
+      const nameSource = rawNameCell || rawPartsJoined || passportNameRaw;
+      const validatedName = extractAndValidatePersonName(nameSource, { allowEnglish: true, requireTwoWords: true });
+      const fullName = validatedName.isValid ? validatedName.fullName : '';
+
+      // B. ID / Passport Number (with Arabic digit normalization + rescue from name cell if glued)
+      const rawId = toWesternDigits(readStr(rowArr, 'idNumber')).replace(/\.0+$/, '').trim();
+      const candidateId = rawId || validatedName.extractedEmbeddedId || '';
+      const idNumber = isValidPassportOrDocNumber(candidateId) ? candidateId.replace(/\s+/g, '') : '';
+
+      // بوابة التحقق الصارمة: لا يُدرج أي سجل إذا لم يوجد رقم جواز/وثيقة صالح واسم إنسان حقيقي
+      if (!fullName || !idNumber) continue;
+
+      let { firstName, secondName, thirdName, fourthName, lastName } = splitFullNameParts(fullName);
+      if (rawPartsJoined && !rawNameCell && fullName) {
+        const fClean = extractAndValidatePersonName(readStr(rowArr, 'firstName'), { allowEnglish: true }).fullName;
+        const sClean = extractAndValidatePersonName(readStr(rowArr, 'secondName'), { allowEnglish: true }).fullName;
+        const tClean = extractAndValidatePersonName(readStr(rowArr, 'thirdName'), { allowEnglish: true }).fullName;
+        const foClean = extractAndValidatePersonName(readStr(rowArr, 'fourthName'), { allowEnglish: true }).fullName;
+        const lClean = extractAndValidatePersonName(readStr(rowArr, 'lastName'), { allowEnglish: true }).fullName;
+        if (fClean) firstName = fClean;
+        if (sClean) secondName = sClean;
+        if (tClean) thirdName = tClean;
+        if (foClean) fourthName = foClean;
+        if (lClean) lastName = lClean;
       }
-      if (!fullName && passportNameRaw) {
-        fullName = passportNameRaw;
-      }
-
-      // B. ID / Passport Number (with Arabic digit normalization)
-      const rawId = toWesternDigits(readStr(rowArr, 'idNumber'));
-      const idNumber = rawId ? rawId.replace(/\.0+$/, '').trim() : '';
-
-      if (!fullName && !idNumber) continue;
-
-      let { firstName, secondName, thirdName, fourthName, lastName } = splitFullName(fullName);
-      if (fName) firstName = fName;
-      if (sName) secondName = sName;
-      if (tName) thirdName = tName;
-      if (foName) fourthName = foName;
-      if (lName) lastName = lName;
 
       // C. ID Type
       let idType = 'جواز';
@@ -521,7 +582,7 @@ export async function parseExcelLocally(
         placeOfIssue,
         gender,
         nationalId,
-        idNumber: idNumber || `AUTO-${Math.floor(100000 + Math.random() * 900000)}`,
+        idNumber,
         idType,
         age,
         country,
@@ -563,142 +624,7 @@ export async function parseExcelLocally(
   return results;
 }
 
-// Normalized non-name Arabic tokens (prepositions, table labels, statuses, nationalities, cities)
-// kept strictly free of personal name roots (e.g. عبد، الله، بن، علي، عمر، صالح، مقبول، عمران، محمد، الدين)
-const NON_NAME_NORMALIZED_WORDS = new Set([
-  // Prepositions, particles, connectors (note: 'على' is checked separately with exact 'ى' so 'علي' is preserved)
-  'في', 'من', 'الي', 'عن', 'مع', 'عند', 'بين', 'حتي', 'منذ', 'خلال',
-  'حسب', 'وفق', 'بموجب', 'ضد', 'نحو', 'قبل', 'بعد', 'فوق', 'تحت', 'امام',
-  'خلف', 'بدون', 'غير', 'سوي', 'او', 'ثم', 'لكن', 'بل', 'لا', 'نعم', 'لم',
-  'لن', 'قد', 'ما', 'هذا', 'هذه', 'تلك', 'ذلك', 'الذي', 'التي', 'الذين',
-  'ان', 'بان', 'لدي', 'كذلك', 'ايضا', 'حيث', 'كما', 'فقط', 'كل', 'بعض',
-  // Table / document / field labels
-  'جدول', 'الجدول', 'جداول', 'الجداول', 'كشف', 'الكشف', 'كشوف', 'كشوفات', 'الكشوفات',
-  'بيان', 'البيان', 'بيانات', 'البيانات', 'مرفق', 'المرفق', 'مرفقات', 'المرفقات',
-  'صفحه', 'الصفحه', 'سطر', 'السطر', 'عمود', 'العمود', 'رقم', 'الرقم', 'ارقام', 'الارقام',
-  'اسم', 'الاسم', 'اسماء', 'الاسماء', 'لقب', 'اللقب', 'جواز', 'الجواز', 'جوازات', 'الجوازات',
-  'بطاقه', 'البطاقه', 'هويه', 'الهويه', 'وثيقه', 'الوثيقه', 'وثائق', 'الوثائق',
-  'اقامه', 'الاقامه', 'تاشيره', 'التاشيره', 'تاشيرات', 'التاشيرات', 'فيزا', 'الفيزا',
-  'مسافر', 'المسافر', 'مسافرين', 'المسافرين', 'وافد', 'الوافد', 'وافدين', 'الوافدين',
-  'مقيم', 'المقيم', 'مقيمين', 'المقيمين', 'مرحل', 'المرحل', 'مغترب', 'المغترب',
-  'راكب', 'الراكب', 'ركاب', 'الركاب', 'مستفيد', 'المستفيد',
-  'جنسيه', 'الجنسيه', 'دوله', 'الدوله', 'وجهه', 'الوجهه', 'منفذ', 'المنفذ',
-  'مركز', 'المركز', 'محافظه', 'المحافظه', 'مكتب', 'المكتب', 'وكاله', 'الوكاله',
-  'شركه', 'الشركه', 'كفيل', 'الكفيل', 'تاريخ', 'التاريخ', 'هاتف', 'الهاتف',
-  'جوال', 'الجوال', 'موبايل', 'الموبايل', 'تلفون', 'حاله', 'الحاله',
-  'ملاحظه', 'الملاحظه', 'ملاحظات', 'الملاحظات', 'تفاصيل', 'التفاصيل',
-  'قرار', 'القرار', 'سبب', 'السبب', 'مهنه', 'المهنه', 'وظيفه', 'الوظيفه',
-  'العمر', 'نوع', 'النوع', 'جنس', 'الجنس', 'ذكر', 'انثي', 'متزوج', 'اعزب',
-  'مذكره', 'المذكره', 'تقرير', 'التقرير', 'طلب', 'الطلب', 'توجيه', 'التوجيه',
-  'موضوع', 'الموضوع', 'ملف', 'الملف', 'قيد', 'القيد', 'مسلسل', 'المسلسل',
-  'مدرج', 'المدرج', 'مدرجه', 'المدرجه', 'موضح', 'الموضح', 'موضحه', 'الموضحه',
-  'مذكور', 'المذكور', 'مذكوره', 'المذكوره', 'وارد', 'الوارد', 'وارده', 'الوارده',
-  'صادر', 'الصادر', 'صادره', 'الصادره', 'مسجل', 'المسجل', 'مضاف', 'المضاف',
-  'ادناه', 'اعلاه', 'التالي', 'التاليه', 'الاتي', 'الاتيه', 'المبين', 'المبينه',
-  'السابق', 'السابقه', 'شخصيه', 'عائليه', 'وطني', 'الوطني', 'عادي', 'دبلوماسي',
-  // Titles / prefixes
-  'الاخ', 'الاخت', 'السيد', 'السيده', 'الاستاذ', 'الاستاذه', 'الدكتور', 'الدكتوره',
-  'المواطن', 'المواطنه', 'المدعو', 'المدعوه', 'صاحب', 'حامل', 'باسم', 'برفقه',
-  // Statuses & travel terms (avoid personal names like صالح / مقبول / ساري)
-  'مسموح', 'ممنوع', 'مرفوض', 'معتمد', 'مقيد', 'معلق', 'ملغي',
-  'منتهي', 'مضبوط', 'محجوز', 'مفقود', 'مبعد',
-  'مغادر', 'قادم', 'واصل', 'عبور', 'مرور', 'خروج', 'دخول', 'عوده',
-  'زياره', 'عمل', 'علاج', 'سياحه', 'دراسه', 'حج', 'عمره', 'ترانزيت', 'سفر',
-  'تم', 'جاري', 'مطلوب', 'معمم', 'محظور', 'يسمح', 'يرفض',
-  // Nationalities & common cities/ports (avoid عمران which is also a common name)
-  'يمني', 'اليمني', 'اليمنيه', 'اليمن', 'سعودي', 'السعودي', 'السعوديه',
-  'مصري', 'المصري', 'مصر', 'سوري', 'السوري', 'سوريا', 'سوداني', 'السودان',
-  'اردني', 'الاردن', 'اماراتي', 'الامارات', 'عماني', 'عمان', 'قطري', 'قطر',
-  'كويتي', 'الكويت', 'بحريني', 'البحرين', 'صومالي', 'الصومال', 'اثيوبي', 'اثيوبيا',
-  'هندي', 'الهند', 'باكستاني', 'باكستان', 'امريكي', 'بريطاني', 'فرنسي',
-  'صنعاء', 'عدن', 'تعز', 'الحديده', 'حضرموت', 'المكلا', 'سيئون', 'مارب',
-  'ذمار', 'حجه', 'صعده', 'البيضاء', 'لحج', 'الضالع', 'ابين',
-  'المهره', 'شبوه', 'الوديعه', 'شحن', 'صرفيت', 'مطار', 'منفذ'
-]);
-
-const NON_NAME_PHRASE_PATTERNS: RegExp[] = [
-  /\((?:في\s+الجدول|في\s+الكشف|في\s+البيان|مرفق|موضح\s+أدناه|أدناه|أعلاه|صورة|أصل)\)/gi,
-  /(?:الواردة\s+أسماؤهم|الوارد\s+اسمه|المذكورين|المذكورة|المذكور|المدرجة|المدرج|الموضحة|الموضح|موضح|مدرج|وارد)\s+(?:في|بـ?|ضمن)\s+(?:الجدول|الكشف|البيان|المرفق)(?:\s+(?:التالي|أدناه|أعلاه|المرفق))?/gi,
-  /(?:في|من|على|بـ?)\s*(?:هذا\s+)?(?:الجدول|الكشف|البيان|المرفق)(?:\s+(?:التالي|أدناه|أعلاه|المرفق))?/gi,
-  /(?:الاسم\s+الكامل|الاسم\s+الرباعي|اسم\s+المسافر|اسم\s+صاحب\s+الجواز|حامل\s+الجواز|صاحب\s+الجواز|ساري\s+المفعول|صالح\s+للسفر)/gi
-];
-
-const ARABIC_NAME_CONNECTORS = new Set(['بن', 'بنت', 'ابو', 'ابي', 'أبو', 'أبي', 'آل', 'ال', 'عبد']);
-
-function isNonNameToken(token: string): boolean {
-  const clean = cleanArabicText(token).replace(/[^\u0600-\u06FF]/g, '');
-  if (!clean || clean.length < 2) return true;
-  // Exact preposition 'على' (alef maqsura) vs personal name 'علي' (yaa)
-  if (clean === 'على') return true;
-  if (clean === 'علي') return false;
-  if (ARABIC_NAME_CONNECTORS.has(clean)) return false;
-  const norm = normalizeArabic(clean);
-  if (NON_NAME_NORMALIZED_WORDS.has(norm)) return true;
-  // Also strip leading conjunctions "و" / "ب" / "ل" only when checking obvious labels like "والجدول", "بالجدول", "للجدول"
-  if (clean.length >= 4 && /^[وبلفك]/.test(norm) && NON_NAME_NORMALIZED_WORDS.has(norm.slice(1))) {
-    return true;
-  }
-  return false;
-}
-
-/**
- * Isolate the cleanest Arabic person name from messy PDF text, stripping phrases like "(في الجدول)"
- * and non-name table/status tokens before or after the name.
- */
-export function sanitizeExtractedArabicName(rawText: string): string {
-  if (!rawText) return '';
-  let text = cleanArabicText(rawText);
-
-  for (const pat of NON_NAME_PHRASE_PATTERNS) {
-    text = text.replace(pat, ' ');
-  }
-
-  // Strip numbers, punctuation, Latin ID codes
-  text = text
-    .replace(/[0-9٠-٩]+/g, ' ')
-    .replace(/[A-Za-z0-9_\-\/\\|•·:：()\[\]{}«»"''.,،؛!؟]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  if (!text) return '';
-
-  const tokens = text.split(/\s+/).filter(Boolean);
-  const runs: string[][] = [];
-  let currentRun: string[] = [];
-
-  for (const tok of tokens) {
-    if (!isNonNameToken(tok)) {
-      currentRun.push(tok);
-    } else {
-      if (currentRun.length > 0) {
-        runs.push(currentRun);
-        currentRun = [];
-      }
-    }
-  }
-  if (currentRun.length > 0) {
-    runs.push(currentRun);
-  }
-
-  // Filter out runs that are only single connectors like ["بن"]
-  const validRuns = runs
-    .map(run => {
-      // Trim stray connector at end (e.g. ending in "عبد" or "بن")
-      const trimmed = [...run];
-      while (trimmed.length > 0 && ARABIC_NAME_CONNECTORS.has(trimmed[trimmed.length - 1]) && trimmed[trimmed.length - 1] !== 'آل') {
-        trimmed.pop();
-      }
-      return trimmed;
-    })
-    .filter(run => run.length >= 2 || (run.length === 1 && run[0].length >= 4 && !ARABIC_NAME_CONNECTORS.has(run[0])));
-
-  if (validRuns.length === 0) return '';
-
-  // Prefer the longest run (2 to 5 words typical of Arabic full names)
-  validRuns.sort((a, b) => b.length - a.length);
-  const bestRun = validRuns[0].slice(0, 6);
-  return cleanArabicText(bestRun.join(' '));
-}
+// Name sanitization & validation moved to shared ./nameSanitizer.ts module
 
 export interface PdfLineItem {
   x: number;
@@ -873,7 +799,8 @@ export async function extractStructuredPdfPages(buffer: ArrayBuffer): Promise<St
  */
 export async function renderPdfPagesToImages(
   fileOrBuffer: File | ArrayBuffer,
-  maxPages: number = 3
+  maxPages: number = 25,
+  onPageProgress?: (page: number, total: number) => void
 ): Promise<File[]> {
   if (typeof document === 'undefined') return [];
   const buffer = fileOrBuffer instanceof File ? await fileOrBuffer.arrayBuffer() : fileOrBuffer;
@@ -887,7 +814,7 @@ export async function renderPdfPagesToImages(
 
   for (let p = 1; p <= pageCount; p++) {
     const page = await pdf.getPage(p);
-    const viewport = page.getViewport({ scale: 1.8 });
+    const viewport = page.getViewport({ scale: 1.7 });
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(viewport.width);
     canvas.height = Math.round(viewport.height);
@@ -895,10 +822,16 @@ export async function renderPdfPagesToImages(
     if (!ctx) continue;
 
     await page.render({ canvasContext: ctx, viewport, canvas } as any).promise;
-    const blob: Blob | null = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+    const blob: Blob | null = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+    canvas.width = 0;
+    canvas.height = 0;
     if (blob) {
       const baseName = fileOrBuffer instanceof File ? fileOrBuffer.name.replace(/\.pdf$/i, '') : 'pdf_page';
       imageFiles.push(new File([blob], `${baseName}_page${p}.jpg`, { type: 'image/jpeg' }));
+    }
+    if (onPageProgress) onPageProgress(p, pageCount);
+    if (p % 2 === 0) {
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
     }
   }
 
@@ -1029,6 +962,65 @@ export function extractPdfReportSummary(
     };
   }
 
+  // C. كشف تصاريح التنقل والتحرك الداخلي النصية (إذا لم تكن كشف مسافرين برقم جواز)
+  const isPermitDoc =
+    /تصريح\s*(?:تنقل|مرور|أمني|تحرك)|أمر\s+مهمة|خط\s+السير\s+المعتمد/i.test(normText) &&
+    !/رقم\s+الجواز/i.test(normText);
+
+  if (isPermitDoc) {
+    const western = toWesternDigits(normText);
+    const routeMatch = western.match(/(?:خط\s+السير|المسار)[\s:：]+([^\n]{4,80})/i);
+    const orgMatch = western.match(/(?:الجهة|المنظمة|الوفد|المكتب)[\s:：]+([^\n]{3,60})/i);
+    const dateMatch = western.match(/(\d{4}\s*[\/\-]\s*\d{1,2}\s*[\/\-]\s*\d{1,2})|(\d{1,2}\s*[\/\-]\s*\d{1,2}\s*[\/\-]\s*\d{4})/);
+    const reportDate = dateMatch ? formatParsedDate(dateMatch[0].replace(/\s+/g, '')) : new Date().toISOString().split('T')[0];
+
+    return {
+      isReportDocument: true,
+      reportRecord: {
+        detectedDepartment: 'permits',
+        title: `تصريح تنقل: ${orgMatch ? cleanArabicText(orgMatch[1]) : fileName.replace(/\.pdf$/i, '')}`,
+        subject: routeMatch ? `خط السير: ${cleanArabicText(routeMatch[1])}` : 'تصريح تنقل ومرور داخلي',
+        type: 'تصريح تنقل',
+        sendingAuthority: orgMatch ? cleanArabicText(orgMatch[1]) : 'منظمة / وفد رسمي',
+        reportDate,
+        receiveDate: reportDate,
+        priority: 'عاجل',
+        status: 'معتمد',
+        destination: routeMatch ? cleanArabicText(routeMatch[1]) : 'صنعاء',
+        agency: orgMatch ? cleanArabicText(orgMatch[1]) : '',
+        description: cleanArabicText(western.slice(0, 300)),
+        additionalInfo: cleanArabicText(western.slice(0, 400)),
+      }
+    };
+  }
+
+  // D. كشف المذكرات الرسمية وطلبات التسليم النصية بدون جدول
+  const isMemoOrRequestDoc =
+    /(?:مذكرة\s+رسمية|طلب\s+تسليم\s+جواز|نرجو\s+التكرم\s+(?:بالإفراج|بتسليم)|إقرار\s+استلام|سند\s+استلام\s+جواز)/i.test(normText) &&
+    !/رقم\s+الجواز\s+الاسم/i.test(normText);
+
+  if (isMemoOrRequestDoc) {
+    const western = toWesternDigits(normText);
+    const dateMatch = western.match(/(\d{4}\s*[\/\-]\s*\d{1,2}\s*[\/\-]\s*\d{1,2})|(\d{1,2}\s*[\/\-]\s*\d{1,2}\s*[\/\-]\s*\d{4})/);
+    const reportDate = dateMatch ? formatParsedDate(dateMatch[0].replace(/\s+/g, '')) : new Date().toISOString().split('T')[0];
+    return {
+      isReportDocument: true,
+      reportRecord: {
+        detectedDepartment: 'correspondence',
+        title: `مذكرة / طلب رسمي: ${fileName.replace(/\.pdf$/i, '')}`,
+        subject: cleanArabicText(western.split('\n')[0] || 'مذكرة وطلب معاملة'),
+        type: /تسليم\s+جواز/.test(normText) ? 'طلب تسليم جوازات' : 'مذكرة رسمية',
+        sendingAuthority: cleanArabicText(western.split('\n')[0] || 'جهة مرسلة'),
+        reportDate,
+        receiveDate: reportDate,
+        priority: 'عادي',
+        status: 'جديد',
+        description: cleanArabicText(western.slice(0, 350)),
+        additionalInfo: cleanArabicText(western.slice(0, 500)),
+      }
+    };
+  }
+
   return { isReportDocument: false, reportRecord: null };
 }
 
@@ -1040,22 +1032,23 @@ export async function parsePdfLocally(file: File): Promise<ExtractedTravelerData
   const { numPages, docText, fullDocumentLines, structuredLines } = await extractStructuredPdfPages(buffer);
   const extractedRecords: ExtractedTravelerData[] = [];
 
-  // Strategy 0: Check for Agency Summary or Courier Transit Memo Report first
+  // Strategy 0: Check for Agency Summary, Courier Transit Memo, Permits, or Official Memos first
   const reportCheck = extractPdfReportSummary(docText, structuredLines, file.name);
   if (reportCheck.isReportDocument && reportCheck.reportRecord) {
     const rec = reportCheck.reportRecord;
+    const dept = rec.detectedDepartment || 'reports';
     return [
       {
         ...rec,
         firstName: rec.fullName || rec.title,
         lastName: '',
         idNumber: '',
-        idType: 'تقرير / إرسالية',
+        idType: rec.type || 'تقرير / إرسالية',
         country: 'اليمن',
         travelAllowed: 'نعم',
-        detectedDepartment: 'reports',
+        detectedDepartment: dept,
         detectionReason: rec.description,
-        rawSource: `تقرير PDF (${numPages} صفحة)`
+        rawSource: `مستند PDF (${numPages} صفحة)`
       } as ExtractedTravelerData
     ];
   }
@@ -1196,18 +1189,21 @@ function extractFromPdfColumnTables(lines: PdfStructuredLine[]): ExtractedTravel
       [readCol('firstName'), readCol('secondName'), readCol('thirdName'), readCol('fourthName'), readCol('lastName')]
         .filter(Boolean)
         .join(' ');
-    const sanitizedName = sanitizeExtractedArabicName(rawName) || cleanArabicText(rawName);
-    const fullName = /[\u0600-\u06FF]/.test(sanitizedName) ? normalizeArabicNameCrystal(sanitizedName) : sanitizedName;
+    const brainName = brain.applyLearnedHandwritingCorrections(rawName, 'fullName').text;
+    const normalizedCrystal = /[\u0600-\u06FF]/.test(brainName) ? normalizeArabicNameCrystal(brainName) : brainName;
+    const validated = extractAndValidatePersonName(normalizedCrystal, { allowEnglish: true, requireTwoWords: true });
+    const fullName = validated.isValid ? validated.fullName : '';
 
     const idRaw = toWesternDigits(readCol('idNumber'));
     const idMatch = idRaw.match(/\b([A-Z]{0,2}\d{5,14})\b/i);
-    const idNumber = idMatch ? idMatch[1] : idRaw.replace(/\s+/g, '');
+    const idCandidate = (idMatch ? idMatch[1] : idRaw.replace(/\s+/g, '')) || validated.extractedEmbeddedId || '';
+    const idNumber = isValidPassportOrDocNumber(idCandidate) ? idCandidate.replace(/\s+/g, '') : '';
 
-    if (!fullName && !idNumber) continue;
-    if (fullName && /^(الاسم|الإسم|اسم المسافر|الاسم الكامل|الاسم الرباعي)$/.test(fullName)) continue;
+    if (!fullName || !idNumber) continue;
+    if (/^(الاسم|الإسم|اسم المسافر|الاسم الكامل|الاسم الرباعي)$/.test(fullName)) continue;
 
-    const { firstName, secondName, thirdName, fourthName, lastName } = splitFullName(fullName);
-    if (!firstName && !idNumber) continue;
+    const { firstName, secondName, thirdName, fourthName, lastName } = splitFullNameParts(fullName);
+    if (!firstName) continue;
 
     const country = readCol('country') || 'اليمن';
     const destination = readCol('destination');
@@ -1275,16 +1271,22 @@ function extractFromFormText(text: string, lines: string[]): ExtractedTravelerDa
     /(?:الاسم الكامل|اسم المسافر|اسم صاحب الجواز|الاسم الرباعي)[\s]+([^\n\r\|]{3,60})/i
   );
 
-  const name = sanitizeExtractedArabicName(rawNameMatch);
+  const correctedNameMatch = brain.applyLearnedHandwritingCorrections(rawNameMatch, 'fullName').text;
+  const validatedFormName = extractAndValidatePersonName(correctedNameMatch, { allowEnglish: true, requireTwoWords: true });
+  const name = validatedFormName.isValid ? validatedFormName.fullName : '';
 
-  const idNumber = getMatch(
-    /(?:رقم الجواز|رقم جواز السفر|رقم البطاقة|رقم الهوية|رقم الوثيقة|رقم الإقامة|رقم الاقامة|الجواز)[\s:：]+([0-9A-Za-z\-]{5,20})/i,
-    /(?:جواز سفر رقم|بطاقة رقم|إقامة رقم)[\s:：]+([0-9A-Za-z\-]{5,20})/i
-  );
+  const rawFormId =
+    getMatch(
+      /(?:رقم الجواز|رقم جواز السفر|رقم البطاقة|رقم الهوية|رقم الوثيقة|رقم الإقامة|رقم الاقامة|الجواز)[\s:：]+([0-9A-Za-z\-]{5,20})/i,
+      /(?:جواز سفر رقم|بطاقة رقم|إقامة رقم)[\s:：]+([0-9A-Za-z\-]{5,20})/i
+    ) ||
+    validatedFormName.extractedEmbeddedId ||
+    '';
+  const idNumber = isValidPassportOrDocNumber(rawFormId) ? rawFormId.replace(/\s+/g, '') : '';
 
-  if (!name && !idNumber) return null;
+  if (!name || !idNumber) return null;
 
-  const { firstName, secondName, thirdName, fourthName, lastName } = splitFullName(name);
+  const { firstName, secondName, thirdName, fourthName, lastName } = splitFullNameParts(name);
 
   const country = getMatch(/(?:الجنسية|بلد الجنسية|الدولة)[\s:：]+([^\n\r\|]{2,30})/i) || 'اليمن';
   const governorate = getMatch(/(?:المحافظة|المدينة|العنوان|محل الإقامة)[\s:：]+([^\n\r\|]{2,30})/i);
@@ -1331,7 +1333,7 @@ function extractFromFormText(text: string, lines: string[]): ExtractedTravelerDa
     thirdName,
     fourthName,
     lastName,
-    idNumber: idNumber || `PDF-${Math.floor(100000 + Math.random() * 900000)}`,
+    idNumber,
     idType: idNumber && /^[A-Z0-9]{6,10}$/i.test(idNumber) ? 'جواز' : 'شخصية',
     country,
     governorate,
@@ -1365,6 +1367,7 @@ function extractFromTableLines(lines: PdfStructuredLine[]): ExtractedTravelerDat
     if (!idMatch) continue;
 
     const idNumber = idMatch[1];
+    if (!isValidPassportOrDocNumber(idNumber)) continue;
 
     // If cells exist, evaluate each cell separately to isolate the best pure person-name cell
     let fullName = '';
@@ -1379,7 +1382,9 @@ function extractFromTableLines(lines: PdfStructuredLine[]): ExtractedTravelerDat
         if (cellWestern.includes(idNumber) && cellWestern.replace(idNumber, '').trim().length < 4) {
           return;
         }
-        const candidate = sanitizeExtractedArabicName(cell.text);
+        const brainFixed = brain.applyLearnedHandwritingCorrections(cell.text, 'fullName').text;
+        const validated = extractAndValidatePersonName(brainFixed);
+        const candidate = validated.fullName;
         if (!candidate) return;
         const wordCount = candidate.split(/\s+/).filter(Boolean).length;
         // Prefer 3-5 Arabic word names with clean characters
@@ -1403,11 +1408,14 @@ function extractFromTableLines(lines: PdfStructuredLine[]): ExtractedTravelerDat
     // Fallback: sanitize the whole line minus ID number
     if (!fullName) {
       const textWithoutId = line.replace(idNumber, ' ').trim();
-      fullName = sanitizeExtractedArabicName(textWithoutId);
+      const brainFixed = brain.applyLearnedHandwritingCorrections(textWithoutId, 'fullName').text;
+      const checked = extractAndValidatePersonName(brainFixed, { allowEnglish: true, requireTwoWords: true });
+      fullName = checked.isValid ? checked.fullName : '';
     }
 
-    if (fullName && fullName.split(/\s+/).filter(Boolean).length >= 2) {
-      const { firstName, secondName, thirdName, fourthName, lastName } = splitFullName(fullName);
+    const finalGate = isStrictValidPersonRecord({ fullName, idNumber });
+    if (finalGate.isValid) {
+      const { firstName, secondName, thirdName, fourthName, lastName } = splitFullName(finalGate.fullName);
 
       // Extract remaining non-name words for metadata/notes
       const leftoverText = extraCellNotes.length > 0
@@ -1423,7 +1431,7 @@ function extractFromTableLines(lines: PdfStructuredLine[]): ExtractedTravelerDat
       let destination = '';
       const destCandidate = leftoverText.split('|')[0]?.trim() || '';
       if (destCandidate && destCandidate.length >= 2 && destCandidate.length <= 25 && !/الجدول/.test(destCandidate)) {
-        destination = destCandidate;
+        destination = brain.applyLearnedHandwritingCorrections(destCandidate, 'destination').text;
       }
 
       let travelAllowed: 'نعم' | 'لا' = 'نعم';

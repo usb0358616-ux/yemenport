@@ -21,6 +21,7 @@ import { runTesseractOcr, preprocessImageForOcr, OcrProgressUpdate } from '@/ser
 import { scanPassport } from '@/services/geminiService';
 import { openUnifiedImport } from '@/lib/unifiedImportHub';
 import { verifyOcrPassportAgainstWatchlist, WatchlistVerificationResult } from '@/lib/ocrWatchlistGuard';
+import { isStrictValidPersonRecord } from '@/lib/nameSanitizer';
 
 interface CameraScannerProps {
   isOpen: boolean;
@@ -199,27 +200,51 @@ export const CameraScanner: React.FC<CameraScannerProps> = ({ isOpen, onClose, o
         finalData.lastName
       ].filter(Boolean).join(' ');
 
+      const strictValidation = isStrictValidPersonRecord({
+        ...finalData,
+        fullName: fullExtractedName
+      });
+
+      if (!strictValidation.isValid) {
+        setWatchlistHit(null);
+        setExtractedData(null);
+        setOcrProgress({
+          status: 'لم يتم العثور على رقم جواز صالح أو اسم إنسان مكتمل — لم يتم إدراج بيانات في الحقول.',
+          percent: 100
+        });
+        return;
+      }
+
+      const validatedData: Partial<Traveler> = {
+        ...finalData,
+        idNumber: strictValidation.idNumber,
+        firstName: finalData.firstName || strictValidation.firstName,
+        secondName: finalData.secondName || strictValidation.secondName,
+        thirdName: finalData.thirdName || strictValidation.thirdName,
+        fourthName: finalData.fourthName || strictValidation.fourthName,
+        lastName: finalData.lastName || strictValidation.lastName
+      };
+
       const hit = verifyOcrPassportAgainstWatchlist({
-        fullName: fullExtractedName,
-        fullNameEnglish: finalData.passportName,
-        passportNumber: finalData.idNumber,
-        birthDate: finalData.birthDate,
+        fullName: strictValidation.fullName,
+        fullNameEnglish: validatedData.passportName,
+        passportNumber: strictValidation.idNumber,
+        birthDate: validatedData.birthDate,
         sourceType: 'camera_ocr',
         sourceLabel: `ماسح الكاميرا (${ocrEngineUsed})`,
         emitDashboardAlert: true
       });
       setWatchlistHit(hit);
 
-      setExtractedData(finalData);
-      setOcrProgress({ status: 'تم استخراج بيانات المسافر بنجاح!', percent: 100 });
+      setExtractedData(validatedData);
+      setOcrProgress({ status: 'تم استخراج بيانات المسافر والتحقق منها بنجاح!', percent: 100 });
     } catch (err: any) {
       console.error('OCR processing error:', err);
-      setOcrProgress({ status: 'تم التقاط الصورة، يرجى مراجعة البيانات أدناه.', percent: 100 });
-      setExtractedData({
-        idType: 'جواز',
-        country: 'اليمن',
-        travelAllowed: 'نعم',
+      setOcrProgress({
+        status: 'تعذر استخراج رقم جواز صالح واسم إنسان — لم يتم إدراج أي بيانات.',
+        percent: 100
       });
+      setExtractedData(null);
     } finally {
       setIsProcessing(false);
     }
@@ -276,9 +301,9 @@ export const CameraScanner: React.FC<CameraScannerProps> = ({ isOpen, onClose, o
     e.target.value = '';
   };
 
-  // Confirm and apply data
+  // Confirm and apply data only if strict validation passes
   const handleApply = () => {
-    if (capturedImage && extractedData) {
+    if (capturedImage && extractedData && isStrictValidPersonRecord(extractedData).isValid) {
       onScanComplete(extractedData, capturedImage);
       onClose();
     }
@@ -465,7 +490,7 @@ export const CameraScanner: React.FC<CameraScannerProps> = ({ isOpen, onClose, o
                     <div className="bg-white p-2.5 rounded-lg border border-slate-200 shadow-2xs">
                       <span className="text-muted-foreground block text-[10px] font-semibold mb-0.5">الاسم الكامل:</span>
                       <span className="font-bold text-slate-800 truncate block">
-                        {fullName || 'مسافر مجهول (يمكن كتابته يدويًا)'}
+                        {fullName || 'غير متوفر'}
                       </span>
                     </div>
 
@@ -505,7 +530,14 @@ export const CameraScanner: React.FC<CameraScannerProps> = ({ isOpen, onClose, o
                       </div>
                     )}
                   </div>
-                ) : null}
+                ) : (
+                  <div className="bg-amber-50 border border-amber-300 rounded-lg p-3 text-amber-900 text-xs flex items-center gap-2">
+                    <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+                    <span>
+                      {ocrProgress.status || 'لم يتم العثور على رقم جواز صالح أو اسم إنسان مكتمل — لم يتم إدراج أي بيانات في الحقول.'}
+                    </span>
+                  </div>
+                )}
               </div>
             )}
 
@@ -540,8 +572,8 @@ export const CameraScanner: React.FC<CameraScannerProps> = ({ isOpen, onClose, o
                 <>
                   <Button
                     onClick={handleApply}
-                    disabled={isProcessing}
-                    className="flex-1 bg-green-600 hover:bg-green-700 text-white font-bold py-5 shadow-md flex items-center justify-center gap-2 text-sm sm:text-base cursor-pointer"
+                    disabled={isProcessing || !extractedData}
+                    className="flex-1 bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white font-bold py-5 shadow-md flex items-center justify-center gap-2 text-sm sm:text-base cursor-pointer"
                   >
                     <Check className="h-5 w-5" />
                     <span>تأكيد واستخدام البيانات في النموذج</span>

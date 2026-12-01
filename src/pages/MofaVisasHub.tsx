@@ -32,7 +32,8 @@ import {
   CheckCircle,
   ExternalLink,
   Briefcase,
-  GraduationCap
+  GraduationCap,
+  Package
 } from 'lucide-react';
 
 export default function MofaVisasHub() {
@@ -97,9 +98,15 @@ export default function MofaVisasHub() {
     });
   }, [requests, search]);
 
-  // Flights list
+  // Flights & Air Freight manifests list
   const flightRequests = useMemo(() => {
-    return requests.filter(r => r.flightDetails || r.requestType.includes('مانيفست') || r.requestType.includes('طيران'));
+    return requests.filter(
+      r =>
+        r.flightDetails ||
+        r.requestType.includes('مانيفست') ||
+        r.requestType.includes('طيران') ||
+        r.requestType.includes('شحن جوي')
+    );
   }, [requests]);
 
   // Dispatches list
@@ -315,7 +322,7 @@ export default function MofaVisasHub() {
               <SelectItem value="تأشيرة">تأشيرات دخول</SelectItem>
               <SelectItem value="إقامة">إقامات وتجديد</SelectItem>
               <SelectItem value="تنقل">تصاريح تنقل</SelectItem>
-              <SelectItem value="مانيفست">رحلات ومانيفست</SelectItem>
+              <SelectItem value="مانيفست">رحلات ومانيفست وشحن جوي</SelectItem>
               <SelectItem value="إرسالية">إرساليات جوازات</SelectItem>
             </SelectContent>
           </Select>
@@ -390,7 +397,7 @@ export default function MofaVisasHub() {
           {/* Desktop Bounded Sticky Table */}
           <div className="hidden md:block adaptive-table-container">
             <table className="w-full text-right text-xs">
-              <thead className="bg-slate-100/95 backdrop-blur-xs text-slate-700 font-bold border-b border-slate-200 sticky top-0 z-10 shadow-2xs">
+              <thead className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200">
                 <tr>
                   <th className="p-3">رقم المذكرة</th>
                   <th className="p-3">التاريخ</th>
@@ -524,7 +531,7 @@ export default function MofaVisasHub() {
           {/* Desktop Bounded Sticky Table */}
           <div className="hidden md:block adaptive-table-container">
             <table className="w-full text-right text-xs">
-              <thead className="bg-slate-100/95 backdrop-blur-xs text-slate-700 font-bold border-b border-slate-200 sticky top-0 z-10 shadow-2xs">
+              <thead className="bg-slate-100 text-slate-700 font-bold border-b border-slate-200">
                 <tr>
                   <th className="p-3">#</th>
                   <th className="p-3">الاسم بالكامل</th>
@@ -559,12 +566,13 @@ export default function MofaVisasHub() {
                       </Badge>
                     </td>
                     <td className="p-3 font-medium text-slate-800">
-                      {b.parentReq.organization}
+                      <div>{b.agencyName || b.orgCode || b.parentReq.organization}</div>
+                      {b.projectCode && <span className="text-[10px] font-mono text-slate-400">{b.projectCode}</span>}
                     </td>
                     <td className="p-3 text-slate-600">
                       <div className="flex items-center gap-1">
                         <Briefcase className="w-3.5 h-3.5 text-slate-400" />
-                        <span>{b.profession || 'خبير إنساني'}</span>
+                        <span>{b.profession || b.paxSubCategory || 'خبير إنساني'}</span>
                       </div>
                       {b.educationDetails && (
                         <div className="flex items-center gap-1 text-[10px] text-slate-400 mt-0.5">
@@ -574,7 +582,10 @@ export default function MofaVisasHub() {
                       )}
                     </td>
                     <td className="p-3 text-slate-600 font-mono">
-                      {b.missionDuration || (b.endDate ? `حتى ${b.endDate}` : 'سارية')}
+                      <div>{b.sectorRoute || b.missionDuration || (b.endDate ? `حتى ${b.endDate}` : 'سارية')}</div>
+                      {(b.bookingNumber || b.paxIdNumber) && (
+                        <span className="text-[10px] text-slate-400 block">مرجع: {b.bookingNumber || b.paxIdNumber}</span>
+                      )}
                     </td>
                     <td className="p-3">
                       <Button
@@ -611,10 +622,10 @@ export default function MofaVisasHub() {
             {flightRequests.map((req) => (
               <Card key={req.id} className="border-slate-200 shadow-sm bg-white hover:border-primary/50 transition-all">
                 <CardHeader className="p-4 border-b border-slate-100 bg-slate-50/50">
-                  <div className="flex items-center justify-between">
-                    <Badge className="bg-blue-600 text-white gap-1">
-                      <Plane className="w-3 h-3" />
-                      رحلة طيران معتمدة
+                  <div className="flex items-center justify-between gap-2">
+                    <Badge className={req.flightDetails?.cargoItems?.length && req.beneficiaries.length === 0 ? 'bg-amber-600 text-white gap-1' : 'bg-blue-600 text-white gap-1'}>
+                      {req.flightDetails?.cargoItems?.length && req.beneficiaries.length === 0 ? <Package className="w-3 h-3" /> : <Plane className="w-3 h-3" />}
+                      {req.requestType.includes('شحن') ? req.requestType : 'رحلة طيران معتمدة'}
                     </Badge>
                     <span className="text-xs font-mono text-slate-500">
                       {req.flightDetails?.flightDate || req.memoDate}
@@ -624,26 +635,36 @@ export default function MofaVisasHub() {
                     {req.flightDetails?.callSign || req.memoNumber}
                   </CardTitle>
                   <CardDescription className="text-xs text-slate-600">
-                    الناقل: {req.organization}
+                    الناقل/المشغّل: {req.flightDetails?.operatorName || req.organization}
+                    {req.flightDetails?.aircraftRegistration ? ` • ${req.flightDetails.aircraftRegistration}` : ''}
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="p-4 space-y-3">
                   <div className="p-3 bg-blue-50/60 rounded-xl border border-blue-100 flex items-center justify-between text-xs">
                     <div>
-                      <span className="text-slate-500 block text-[10px]">مسار الرحلة</span>
-                      <strong className="text-blue-950 font-bold">{req.flightDetails?.route || 'عدن - صنعاء - مأرب'}</strong>
+                      <span className="text-slate-500 block text-[10px]">مسار الرحلة ({req.flightDetails?.legs?.length || 1} مقاطع)</span>
+                      <strong className="text-blue-950 font-bold">{req.flightDetails?.route || 'عدن - صنعاء - جيبوتي'}</strong>
                     </div>
                     <div className="flex flex-col items-center">
                       <Plane className="w-4 h-4 text-blue-500 rotate-180" />
-                      <span className="text-[10px] text-blue-400">طراز: {req.flightDetails?.aircraftType || 'Dash-8'}</span>
+                      <span className="text-[10px] text-blue-400">طراز: {req.flightDetails?.aircraftType || 'Dash-8 / Beech'}</span>
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between text-xs pt-1">
-                    <span className="text-slate-600">عدد الركاب في المانيفست:</span>
-                    <Badge variant="secondary" className="font-mono font-bold">
-                      {req.flightDetails?.totalPassengers || req.beneficiaries.length} راكباً
-                    </Badge>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1">
+                    <span className="text-slate-600">الحمولة / الركاب:</span>
+                    <div className="flex items-center gap-1.5">
+                      {(req.flightDetails?.totalPassengers || req.beneficiaries.length) > 0 && (
+                        <Badge variant="secondary" className="font-mono font-bold">
+                          {req.flightDetails?.totalPassengers || req.beneficiaries.length} راكباً
+                        </Badge>
+                      )}
+                      {req.flightDetails?.cargoItems && req.flightDetails.cargoItems.length > 0 && (
+                        <Badge className="bg-amber-100 text-amber-900 border-amber-200 font-mono font-bold">
+                          {req.flightDetails.totalPacks || req.flightDetails.cargoItems.length} طرد • {req.flightDetails.totalCargoKg || 0} كجم
+                        </Badge>
+                      )}
+                    </div>
                   </div>
 
                   <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
@@ -735,8 +756,8 @@ export default function MofaVisasHub() {
 
       {/* DETAIL DOSSIER MODAL */}
       <Dialog open={viewModalOpen} onOpenChange={setViewModalOpen}>
-        <DialogContent className="max-w-4xl w-[95vw] h-[92dvh] max-h-[92dvh] p-0 flex flex-col overflow-hidden text-right font-sans" dir="rtl">
-          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 shrink-0 pl-10">
+        <DialogContent className="max-w-4xl w-[95vw] max-h-[92dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region text-right font-sans" dir="rtl">
+          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 pl-10">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge variant="outline" className="font-mono text-xs">
@@ -755,7 +776,7 @@ export default function MofaVisasHub() {
             </div>
           </DialogHeader>
 
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden adaptive-scroll-region p-4 sm:p-5">
+          <div className="p-4 sm:p-5">
             {selectedRequest && (
               <div className="space-y-5">
                 {/* Sovereign Official Letterhead Preview */}
@@ -779,6 +800,98 @@ export default function MofaVisasHub() {
                   </div>
                 </div>
 
+                {/* Flight Schedule Legs & Freight Cargo if applicable */}
+                {selectedRequest.flightDetails && (
+                  <div className="space-y-3">
+                    <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                      <div>
+                        <span className="text-[10px] text-slate-500 block">نداء الرحلة</span>
+                        <strong className="font-mono text-blue-950">{selectedRequest.flightDetails.callSign || '—'}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-500 block">المشغّل / الطائرة</span>
+                        <strong className="text-slate-900">{[selectedRequest.flightDetails.operatorName, selectedRequest.flightDetails.aircraftRegistration, selectedRequest.flightDetails.aircraftType].filter(Boolean).join(' • ') || '—'}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-500 block">المسار العام</span>
+                        <strong className="font-mono text-slate-900">{selectedRequest.flightDetails.route || '—'}</strong>
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-slate-500 block">إجمالي الحمولة</span>
+                        <strong className="font-mono text-amber-800">
+                          {selectedRequest.flightDetails.totalPacks ? `${selectedRequest.flightDetails.totalPacks} طرد / ${selectedRequest.flightDetails.totalCargoKg || 0} كجم` : `${selectedRequest.beneficiaries.length} راكب`}
+                        </strong>
+                      </div>
+                    </div>
+
+                    {selectedRequest.flightDetails.legs && selectedRequest.flightDetails.legs.length > 0 && (
+                      <div className="border border-slate-200 rounded-xl overflow-x-auto adaptive-scroll-region">
+                        <table className="w-full text-right text-xs">
+                          <thead className="bg-blue-50 text-blue-950 font-bold border-b">
+                            <tr>
+                              <th className="p-2.5">المقطع</th>
+                              <th className="p-2.5">من ← إلى</th>
+                              <th className="p-2.5">ETD (UTC)</th>
+                              <th className="p-2.5">ETA (UTC)</th>
+                              <th className="p-2.5">ركاب</th>
+                              <th className="p-2.5">وزن الشحن</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {selectedRequest.flightDetails.legs.map((leg, lIdx) => (
+                              <tr key={lIdx}>
+                                <td className="p-2.5 font-mono text-slate-500">#{lIdx + 1}</td>
+                                <td className="p-2.5 font-mono font-bold text-primary">{leg.legName}</td>
+                                <td className="p-2.5 font-mono text-slate-600">{leg.etdUtc || leg.etdLocal || '—'}</td>
+                                <td className="p-2.5 font-mono text-slate-600">{leg.etaUtc || leg.etaLocal || '—'}</td>
+                                <td className="p-2.5 font-mono">{leg.totalPax ?? leg.paxOn ?? '—'}</td>
+                                <td className="p-2.5 font-mono">{leg.totalFreightKg !== undefined ? `${leg.totalFreightKg} كجم` : (leg.freightOnKg !== undefined ? `${leg.freightOnKg} كجم` : '—')}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    {selectedRequest.flightDetails.cargoItems && selectedRequest.flightDetails.cargoItems.length > 0 && (
+                      <div className="space-y-2">
+                        <h5 className="font-bold text-sm text-amber-950 flex items-center gap-1.5">
+                          <Package className="w-4 h-4 text-amber-600" />
+                          بوالص الشحن الجوي والطرود ({selectedRequest.flightDetails.cargoItems.length} شحنة — {selectedRequest.flightDetails.totalCargoKg || 0} كجم):
+                        </h5>
+                        <div className="border border-amber-200 rounded-xl overflow-x-auto adaptive-scroll-region">
+                          <table className="w-full text-right text-xs">
+                            <thead className="bg-amber-50 text-amber-950 font-bold border-b border-amber-200">
+                              <tr>
+                                <th className="p-2.5">#</th>
+                                <th className="p-2.5">البوليصة / المرجع</th>
+                                <th className="p-2.5">وصف الشحنة</th>
+                                <th className="p-2.5">الجهة / المرسل</th>
+                                <th className="p-2.5">الطرود</th>
+                                <th className="p-2.5">الوزن (كجم)</th>
+                                <th className="p-2.5">المسار / ملاحظة</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-amber-100">
+                              {selectedRequest.flightDetails.cargoItems.map((c, cIdx) => (
+                                <tr key={c.id || cIdx} className="hover:bg-amber-50/40">
+                                  <td className="p-2.5 font-mono text-slate-400">{cIdx + 1}</td>
+                                  <td className="p-2.5 font-mono font-bold text-primary">{c.awbNumber || c.shippingNumber || c.bookNumber || '—'}</td>
+                                  <td className="p-2.5 font-bold text-slate-900">{c.description}</td>
+                                  <td className="p-2.5 text-slate-700">{c.agency || c.org || '—'}</td>
+                                  <td className="p-2.5 font-mono">{c.packsCount ?? 1}</td>
+                                  <td className="p-2.5 font-mono font-bold text-amber-700">{c.weightKg !== undefined ? `${c.weightKg} كجم` : '—'}</td>
+                                  <td className="p-2.5 text-slate-500">{[c.routing || `${c.startPoint || ''} ${c.endPoint ? '← ' + c.endPoint : ''}`.trim(), c.remark].filter(Boolean).join(' • ') || '—'}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Beneficiaries Adaptive View */}
                 <div className="space-y-2">
                   <h5 className="font-bold text-sm text-slate-800 flex items-center justify-between">
@@ -800,22 +913,24 @@ export default function MofaVisasHub() {
                         <div className="grid grid-cols-2 gap-1 bg-slate-50 p-2 rounded-lg text-[11px] text-slate-600">
                           <div>الجواز: <strong className="font-mono text-primary">{b.passportNumber}</strong></div>
                           <div className="truncate">{b.profession || 'خبير'}</div>
+                          {(b.agencyName || b.projectCode) && <div className="truncate col-span-2">{[b.agencyName, b.projectCode].filter(Boolean).join(' • ')}</div>}
                         </div>
                       </div>
                     ))}
                   </div>
 
                   {/* Desktop Table */}
-                  <div className="hidden md:block border border-slate-200 rounded-xl overflow-auto max-h-72 adaptive-scroll-region">
+                  <div className="hidden md:block border border-slate-200 rounded-xl overflow-x-auto adaptive-scroll-region">
                     <table className="w-full text-right text-xs">
-                      <thead className="bg-slate-100 text-slate-700 font-bold sticky top-0 z-10">
+                      <thead className="bg-slate-100 text-slate-700 font-bold border-b">
                         <tr>
                           <th className="p-2.5">#</th>
                           <th className="p-2.5">الاسم</th>
-                          <th className="p-2.5">رقم الجواز</th>
+                          <th className="p-2.5">رقم الجواز / الوثيقة</th>
                           <th className="p-2.5">الجنسية</th>
+                          <th className="p-2.5">الجهة / المشروع</th>
                           <th className="p-2.5">الوظيفة / الدور</th>
-                          <th className="p-2.5">مكان العمل / المدة</th>
+                          <th className="p-2.5">خط السير / المرجع</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -828,14 +943,35 @@ export default function MofaVisasHub() {
                                 <span className="block text-[10px] text-slate-500 font-normal">{b.fullNameEn}</span>
                               )}
                             </td>
-                            <td className="p-2.5 font-mono font-semibold text-primary">{b.passportNumber}</td>
+                            <td className="p-2.5 font-mono font-semibold text-primary">
+                              {b.passportNumber}
+                              {b.passportType && <span className="block text-[10px] text-slate-400 font-normal">{b.passportType}</span>}
+                            </td>
                             <td className="p-2.5">
                               <Badge variant="outline" className="text-[10px]">{b.nationality}</Badge>
                             </td>
-                            <td className="p-2.5 text-slate-600">{b.profession || 'خبير'}</td>
-                            <td className="p-2.5 text-slate-500">{b.workLocation || b.missionDuration || '-'}</td>
+                            <td className="p-2.5 text-slate-700">
+                              <div>{b.agencyName || b.orgCode || selectedRequest.organization}</div>
+                              {b.projectCode && <span className="text-[10px] font-mono text-slate-400">{b.projectCode}</span>}
+                            </td>
+                            <td className="p-2.5 text-slate-600">{b.profession || b.paxSubCategory || 'خبير'}</td>
+                            <td className="p-2.5 text-slate-500">
+                              <div>{b.sectorRoute || (b.startPoint && b.endPoint ? `${b.startPoint} ← ${b.endPoint}` : '') || b.workLocation || b.missionDuration || '-'}</div>
+                              {(b.bookingNumber || b.paxIdNumber || b.remark || b.comment) && (
+                                <span className="block text-[10px] font-mono text-slate-400">
+                                  {[b.bookingNumber || b.paxIdNumber, b.remark || b.comment].filter(Boolean).join(' • ')}
+                                </span>
+                              )}
+                            </td>
                           </tr>
                         ))}
+                        {selectedRequest.beneficiaries.length === 0 && (
+                          <tr>
+                            <td colSpan={7} className="text-center py-6 text-slate-400">
+                              لا توجد أسماء ركاب مقيدة في هذه الوثيقة
+                            </td>
+                          </tr>
+                        )}
                       </tbody>
                     </table>
                   </div>
@@ -868,7 +1004,7 @@ export default function MofaVisasHub() {
             )}
           </div>
 
-          <div className="shrink-0 p-3.5 sm:p-4 border-t bg-slate-50/95 backdrop-blur-xs flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-2">
+          <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-2">
             <Button variant="outline" onClick={() => setViewModalOpen(false)} className="w-full sm:w-auto">
               إغلاق
             </Button>

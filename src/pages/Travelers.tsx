@@ -1183,7 +1183,7 @@ const Travelers = () => {
       {/* Table View (Optimized for Wide Screens / High Density & 4-Way Scroll) */}
       <div className={`${viewMode === 'table' ? 'block' : 'hidden'} rounded-lg border bg-card adaptive-table-container shadow-xs`} id="travelers-table">
         <Table className="min-w-[1040px] w-full">
-          <TableHeader className="sticky top-0 z-10 bg-slate-100/95 backdrop-blur-xs shadow-2xs">
+          <TableHeader className="bg-slate-100 border-b">
             <TableRow className="bg-muted/50">
               <TableHead className="text-center w-12">م</TableHead>
               <TableHead className="text-right">الإسم</TableHead>
@@ -1417,8 +1417,8 @@ const Travelers = () => {
 
       {/* Add/Edit Dialog */}
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-4xl w-[95vw] h-[92dvh] max-h-[92dvh] p-0 flex flex-col overflow-hidden" dir="rtl" onKeyDown={handleEnterAdvanceFocus}>
-          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 shrink-0 pl-10">
+        <DialogContent className="max-w-4xl w-[95vw] max-h-[92dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region" dir="rtl" onKeyDown={handleEnterAdvanceFocus}>
+          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 pl-10">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
               <div>
                 <DialogTitle className="text-right">{editing ? 'تعديل بيانات المسافر' : 'إضافة مسافر جديد'}</DialogTitle>
@@ -1431,7 +1431,7 @@ const Travelers = () => {
                 variant="outline"
                 size="sm"
                 onClick={() => setCameraScannerOpen(true)}
-                className="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300 font-bold gap-1.5 text-xs shadow-2xs shrink-0"
+                className="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300 font-bold gap-1.5 text-xs shadow-2xs"
               >
                 <Camera className="h-3.5 w-3.5 text-emerald-600" />
                 <span>ملء آلي بالكاميرا (OCR)</span>
@@ -1439,7 +1439,7 @@ const Travelers = () => {
             </div>
           </DialogHeader>
 
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden adaptive-scroll-region p-4 sm:p-5 space-y-4">
+          <div className="p-4 sm:p-5 space-y-4">
           <ImageOCRProcessor onMlKitExtracted={handleMlKitPassportExtracted} />
 
           {pendingTravelerDraft && !editing && (
@@ -1703,7 +1703,7 @@ const Travelers = () => {
           </div>
           </div>
 
-          <div className="shrink-0 p-3.5 sm:p-4 border-t bg-slate-50/95 backdrop-blur-xs flex flex-wrap gap-2 justify-start">
+          <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex flex-wrap gap-2 justify-start">
             <Button onClick={save} className="gap-2">
               <Save className="h-4 w-4" /> حفظ البيانات
             </Button>
@@ -1738,10 +1738,10 @@ const Travelers = () => {
       <Dialog open={!!viewingTraveler} onOpenChange={(open) => {
         if (!open) navigate('/');
       }}>
-        <DialogContent className="max-w-3xl w-[95vw] h-[92dvh] max-h-[92dvh] p-0 flex flex-col overflow-hidden" dir="rtl">
+        <DialogContent className="max-w-3xl w-[95vw] max-h-[92dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region" dir="rtl">
           {viewingTraveler && (
             <>
-              <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 shrink-0 pl-10">
+              <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 pl-10">
             <DialogTitle className="text-right flex items-center justify-between flex-wrap gap-2">
               <span className="font-bold text-slate-800">تفاصيل المسافر</span>
               <div className="flex gap-2 flex-wrap items-center">
@@ -1792,7 +1792,7 @@ const Travelers = () => {
               عرض البيانات الكاملة للمسافر وسجل البلاغات المرتبطة والمرفقات.
             </DialogDescription>
           </DialogHeader>
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden adaptive-scroll-region p-4 sm:p-5">
+          <div className="p-4 sm:p-5">
           <div id="traveler-view-content" className="bg-white p-2 sm:p-4 rounded-lg">
             {viewingTraveler && (
               <div className="grid grid-cols-1 md:grid-cols-4 gap-6 py-2">
@@ -1983,7 +1983,7 @@ const Travelers = () => {
           )}
         </div>
         </div>
-        <div className="shrink-0 p-3.5 sm:p-4 border-t bg-slate-50/95 backdrop-blur-xs flex flex-wrap items-center justify-between gap-2">
+        <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="secondary"
@@ -2034,14 +2034,14 @@ const Travelers = () => {
 
       {/* Link Existing Report Dialog */}
       <Dialog open={linkDialogOpen} onOpenChange={setLinkDialogOpen}>
-        <DialogContent className="w-[95vw] max-h-[92dvh] p-0 flex flex-col overflow-hidden" dir="rtl">
-          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 shrink-0 pl-10">
+        <DialogContent className="w-[95vw] max-h-[92dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region" dir="rtl">
+          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 pl-10">
             <DialogTitle className="text-right">ربط بلاغ موجود</DialogTitle>
             <DialogDescription className="text-right">
               اختر أحد البلاغات المسجلة في النظام لربطها بملف هذا المسافر.
             </DialogDescription>
           </DialogHeader>
-          <div className="flex-1 min-h-0 overflow-y-auto adaptive-scroll-region p-4 sm:p-5 space-y-2">
+          <div className="p-4 sm:p-5 space-y-2">
             {getReports().filter(r => !viewingTraveler?.linkedReportIds?.includes(r.id)).length > 0 ? (
               getReports().filter(r => !viewingTraveler?.linkedReportIds?.includes(r.id)).map(r => (
                 <div key={r.id} className="flex items-center justify-between gap-2 p-3 border rounded hover:bg-muted/50 cursor-pointer" onClick={() => linkReport(r.id)}>
@@ -2056,7 +2056,7 @@ const Travelers = () => {
               <div className="text-center py-10 text-muted-foreground">لا توجد بلاغات إضافية للربط</div>
             )}
           </div>
-          <div className="shrink-0 p-3.5 sm:p-4 border-t bg-slate-50/95 backdrop-blur-xs flex justify-end">
+          <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex justify-end">
             <Button variant="ghost" onClick={() => setLinkDialogOpen(false)}>إغلاق</Button>
           </div>
         </DialogContent>
@@ -2064,19 +2064,19 @@ const Travelers = () => {
 
       {/* Create New Report Dialog */}
       <Dialog open={newReportDialogOpen} onOpenChange={setNewReportDialogOpen}>
-        <DialogContent className="w-[95vw] max-h-[92dvh] p-0 flex flex-col overflow-hidden" dir="rtl">
-          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 shrink-0 pl-10">
+        <DialogContent className="w-[95vw] max-h-[92dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region" dir="rtl">
+          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 pl-10">
             <DialogTitle className="text-right">إنشاء بلاغ جديد وربطه</DialogTitle>
             <DialogDescription className="text-right">
               قم بإنشاء بلاغ جديد وسيتم ربطه تلقائياً بملف هذا المسافر بعد الحفظ.
             </DialogDescription>
           </DialogHeader>
-          <div className="flex-1 min-h-0 overflow-y-auto adaptive-scroll-region p-4 sm:p-5 space-y-4">
+          <div className="p-4 sm:p-5 space-y-4">
             <div><label className="text-sm">عنوان البلاغ</label><Input value={newReportForm.title} onChange={e => setNewReportForm({...newReportForm, title: e.target.value})} /></div>
             <div><label className="text-sm">التصنيف</label><Input value={newReportForm.type} onChange={e => setNewReportForm({...newReportForm, type: e.target.value})} /></div>
             <div><label className="text-sm">الوصف</label><Textarea value={newReportForm.description} onChange={e => setNewReportForm({...newReportForm, description: e.target.value})} rows={4} /></div>
           </div>
-          <div className="shrink-0 p-3.5 sm:p-4 border-t bg-slate-50/95 backdrop-blur-xs flex gap-2 justify-end">
+          <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex gap-2 justify-end">
             <Button variant="outline" onClick={() => setNewReportDialogOpen(false)}>إلغاء</Button>
             <Button onClick={createAndLinkReport}>إنشاء وربط</Button>
           </div>

@@ -36,16 +36,20 @@ const DialogContent = React.forwardRef<
     <DialogPrimitive.Content
       ref={ref}
       className={cn(
-        "fixed left-[50%] top-[50%] z-50 grid w-[95vw] sm:w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background p-4 sm:p-6 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] rounded-xl sm:rounded-2xl max-h-[92dvh] max-w-[95vw] overflow-y-auto overflow-x-hidden adaptive-scroll-region",
+        "fixed left-[50%] top-[50%] z-50 block w-[95vw] sm:w-full max-w-lg translate-x-[-50%] translate-y-[-50%] border bg-background p-4 sm:p-6 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] rounded-xl sm:rounded-2xl max-h-[92dvh] max-w-[95vw] overflow-y-auto overflow-x-auto adaptive-scroll-region",
         className
       )}
       {...props}
     >
-      {children}
-      <DialogPrimitive.Close className="absolute left-3 top-3 sm:left-4 sm:top-4 rounded-lg bg-background/85 backdrop-blur-xs p-1 opacity-80 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground z-30 border border-border/50">
-        <X className="h-4 w-4" />
-        <span className="sr-only">إغلاق</span>
-      </DialogPrimitive.Close>
+      <div className="relative flex flex-col gap-4 w-full min-w-0">
+        <div className="flex justify-end w-full pointer-events-none">
+          <DialogPrimitive.Close className="pointer-events-auto rounded-lg bg-background/90 p-1.5 opacity-80 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground border border-border/50">
+            <X className="h-4 w-4" />
+            <span className="sr-only">إغلاق</span>
+          </DialogPrimitive.Close>
+        </div>
+        {children}
+      </div>
     </DialogPrimitive.Content>
   </DialogPortal>
 ))
@@ -57,7 +61,7 @@ const DialogHeader = ({
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      "flex flex-col space-y-1.5 text-right shrink-0",
+      "flex flex-col space-y-1.5 text-right",
       className
     )}
     {...props}
@@ -71,7 +75,7 @@ const DialogFooter = ({
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     className={cn(
-      "sticky bottom-0 z-20 shrink-0 bg-background/95 backdrop-blur-xs flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-3",
+      "flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-3",
       className
     )}
     {...props}

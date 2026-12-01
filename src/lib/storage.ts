@@ -18,26 +18,12 @@ import {
 } from './types';
 import { SOVEREIGN_PORTS, SovereignPort, SovereignUserRole } from './constants';
 import { kvGet, kvSet, kvRemove } from './sovereignStorageBackend';
+import { cleanArabicText, normalizeArabic } from './arabicTextUtils';
+import { isStrictValidPersonRecord } from './nameSanitizer';
+
+export { cleanArabicText, normalizeArabic };
 
 export const generateId = () => Math.random().toString(36).substr(2, 9);
-
-export const cleanArabicText = (text: string) => {
-  if (!text) return '';
-  return String(text)
-    .replace(/[\u0640\u200B-\u200F\uFEFF]/g, '')
-    .replace(/[\u064B-\u065F\u0670]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-};
-
-export const normalizeArabic = (text: string) => {
-  if (!text) return '';
-  return cleanArabicText(text)
-    .replace(/[أإآ]/g, 'ا')
-    .replace(/ة/g, 'ه')
-    .replace(/ى/g, 'ي')
-    .trim();
-};
 
 export const inferGovernorateFromCenter = (center?: string): string => {
   const norm = normalizeArabic(center || '').toLowerCase();
@@ -561,14 +547,12 @@ function buildNewTravelerRecord(incoming: Partial<Traveler>, now: string): Trave
 
   if ((!fName || fName === 'مسافر' || fName === 'غير محدد') && finalPassportName) {
     const parts = finalPassportName.trim().split(/\s+/).filter(Boolean);
-    fName = parts[0] || 'مسافر';
+    fName = parts[0] || '';
     lName = parts.length > 1 ? parts[parts.length - 1] : '';
     const middle = parts.slice(1, -1);
     sName = middle[0] || '';
     tName = middle[1] || '';
     foName = middle[2] || '';
-  } else if (!fName) {
-    fName = 'مسافر';
   }
 
   const exitDateVal = incoming.exitDate || incoming.receiveDate || '';
@@ -595,7 +579,7 @@ function buildNewTravelerRecord(incoming: Partial<Traveler>, now: string): Trave
     gender: incoming.gender || extractedData.gender || '',
     nationalId: incoming.nationalId || extractedData.nationalId || '',
     age: incoming.age || 0,
-    idNumber: incoming.idNumber ? String(incoming.idNumber).trim() : 'غير محدد',
+    idNumber: incoming.idNumber ? String(incoming.idNumber).trim() : '',
     idType: incoming.idType || 'جواز',
     country: incoming.country || 'اليمن',
     governorate: inferredGov,
@@ -775,7 +759,18 @@ export function smartBatchUpsertTravelers(
   const newlyCreated: Traveler[] = [];
 
   incomingList.forEach(rawItem => {
-    const item: Partial<Traveler> = { ...rawItem };
+    const strict = isStrictValidPersonRecord(rawItem);
+    if (!strict.isValid) return;
+
+    const item: Partial<Traveler> = {
+      ...rawItem,
+      idNumber: strict.idNumber,
+      firstName: rawItem.firstName || strict.firstName,
+      secondName: rawItem.secondName || strict.secondName,
+      thirdName: rawItem.thirdName || strict.thirdName,
+      fourthName: rawItem.fourthName || strict.fourthName,
+      lastName: rawItem.lastName || strict.lastName,
+    };
     if (isMeaningfulAgencyName(item.agency)) {
       const linkedComp = resolveOrQueueAgency(item.agency, item.center || item.governorate);
       if (linkedComp) {
@@ -894,7 +889,25 @@ export async function smartBatchUpsertTravelersAsync(
   const total = incomingList.length;
 
   for (let i = 0; i < total; i++) {
-    const item: Partial<Traveler> = { ...incomingList[i] };
+    const rawItem = incomingList[i];
+    const strict = isStrictValidPersonRecord(rawItem);
+    if (!strict.isValid) {
+      if (i > 0 && i % CHUNK_SIZE === 0) {
+        if (onProgress && total > 0) onProgress(Math.round((i / total) * 100));
+        await new Promise<void>(r => setTimeout(r, 0));
+      }
+      continue;
+    }
+
+    const item: Partial<Traveler> = {
+      ...rawItem,
+      idNumber: strict.idNumber,
+      firstName: rawItem.firstName || strict.firstName,
+      secondName: rawItem.secondName || strict.secondName,
+      thirdName: rawItem.thirdName || strict.thirdName,
+      fourthName: rawItem.fourthName || strict.fourthName,
+      lastName: rawItem.lastName || strict.lastName,
+    };
     if (isMeaningfulAgencyName(item.agency)) {
       const linkedComp = resolveOrQueueAgency(item.agency, item.center || item.governorate);
       if (linkedComp) {
@@ -1551,7 +1564,7 @@ export const addAuditLog = (
     ipAddress: '127.0.0.1 (محلي)',
     deviceInfo: navigator.userAgent.slice(0, 45)
   };
-  saveAuditLogs([newEntry, ...currentLogs].slice(0, 500)); // retain last 500
+  saveAuditLogs([newEntry, ...currentLogs].slice(0, 5000)); // retain last 5000
 };
 
 // 14. Developer System Settings (الوحدة 14)

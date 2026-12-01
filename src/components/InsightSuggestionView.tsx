@@ -31,13 +31,32 @@ import {
   BookOpenCheck,
   GraduationCap,
   Trash2,
-  ClipboardEdit
+  ClipboardEdit,
+  PenTool,
+  Plus,
+  Mail,
+  Receipt,
+  FileCheck2,
+  Plane,
+  Package
 } from 'lucide-react';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
-import { brain, DocumentInsightSummary, CustomReaderInstruction } from '../lib/LearningBrainService';
+import {
+  brain,
+  DocumentInsightSummary,
+  CustomReaderInstruction,
+  HandwritingCorrectionEntry
+} from '../lib/LearningBrainService';
 import { localMatchColumn } from '../lib/dynamicColumnMapper';
 import { SecurityScanResult } from '../lib/securityThreatScanner';
+import type {
+  VisaDetailsMeta,
+  AgencyReceiptMeta,
+  MemoDataMeta,
+  HandoverDeclarationMeta,
+  PermitDetailsMeta
+} from '../lib/imageDocumentParser';
 
 import { UnifiedImportCategory } from '../lib/unifiedImportHub';
 import { MofaVisaRequest } from '../lib/types';
@@ -92,11 +111,20 @@ export interface InsightFileItem {
   analysisInsight?: DocumentInsightSummary;
   mofaRequest?: MofaVisaRequest;
   seizureMeta?: any;
+  visaDetails?: VisaDetailsMeta;
+  agencyReceipt?: AgencyReceiptMeta;
+  memoData?: MemoDataMeta;
+  handoverDeclaration?: HandoverDeclarationMeta;
+  permitDetails?: PermitDetailsMeta;
+  rejectedInvalidCount?: number;
   sanitizationSummary?: {
     cleanedRecordsCount: number;
     removedPhrases: string[];
   };
   reviewed?: boolean;
+  isHandwritten?: boolean;
+  appliedBrainCorrections?: Array<{ from: string; to: string }>;
+  originalRecords?: any[];
 }
 
 interface InsightSuggestionViewProps {
@@ -117,6 +145,7 @@ const AVAILABLE_MODULES = [
   { id: 'foreigner', label: 'الوافدون الأجانب', description: 'سجل الإقامات والأجانب وتجديدها', icon: Building2, color: 'teal' },
   { id: 'visa', label: 'مذكرات وتأشيرات الخارجية', description: 'تأشيرات المنظمات والمذكرات الدبلوماسية', icon: Building2, color: 'blue' },
   { id: 'seizure', label: 'المضبوطات والجوازات', description: 'الجوازات المحتجزة ومحاضر الضبط', icon: Layers, color: 'amber' },
+  { id: 'correspondence', label: 'المكاتبات وإقرارات التسليم', description: 'مذكرات المكاتب وطلبات التسليم وإقرارات الاستلام', icon: Mail, color: 'sky' },
   { id: 'refugee', label: 'شؤون اللاجئين', description: 'ملفات المفوضية وتصاريح اللجوء', icon: Globe, color: 'cyan' },
   { id: 'migrant', label: 'المهاجرين غير النظاميين', description: 'حصر المهاجرين ومراكز الإيواء والترحيل', icon: Globe, color: 'purple' },
   { id: 'permit', label: 'تصاريح التنقل', description: 'تصاريح البعثات والمنظمات الداخلية', icon: FileText, color: 'indigo' },
@@ -140,6 +169,13 @@ export const InsightSuggestionView: React.FC<InsightSuggestionViewProps> = ({
   const [ruleInstruction, setRuleInstruction] = React.useState('');
   const [ruleKeywords, setRuleKeywords] = React.useState('');
   const [ruleCategory, setRuleCategory] = React.useState<string>('traveler');
+  const [hwWrongText, setHwWrongText] = React.useState('');
+  const [hwCorrectText, setHwCorrectText] = React.useState('');
+  const [hwField, setHwField] = React.useState<'fullName' | 'destination' | 'agency' | 'general'>('fullName');
+  const [hwLexicon, setHwLexicon] = React.useState<HandwritingCorrectionEntry[]>(() =>
+    brain.getHandwritingLexicon()
+  );
+  const [brainStatsSnapshot, setBrainStatsSnapshot] = React.useState(() => brain.getBrainStats());
   // If no file is selected
   if (!selectedFile) {
     return (
@@ -181,9 +217,9 @@ export const InsightSuggestionView: React.FC<InsightSuggestionViewProps> = ({
   const columns = selectedFile.columns || [];
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-white dark:bg-slate-900 overflow-hidden" dir="rtl">
+    <div className="flex flex-col bg-white dark:bg-slate-900" dir="rtl">
       {/* 1. Header Bar for Selected File */}
-      <div className="p-3.5 sm:p-5 border-b border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 bg-slate-50/70 dark:bg-slate-800/40 shrink-0">
+      <div className="p-3.5 sm:p-5 border-b border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 bg-slate-50/70 dark:bg-slate-800/40">
         <div className="flex items-center gap-3 min-w-0">
           <div className={`p-2 sm:p-3 rounded-xl sm:rounded-2xl shrink-0 shadow-xs border ${
             selectedFile.type === 'excel'
@@ -258,8 +294,8 @@ export const InsightSuggestionView: React.FC<InsightSuggestionViewProps> = ({
         </div>
       </div>
 
-      {/* 2. Scrollable Content Area */}
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden adaptive-scroll-region p-3.5 sm:p-6 space-y-5">
+      {/* 2. Content Area */}
+      <div className="p-3.5 sm:p-6 space-y-5">
         {/* Staged Pre-Analysis Banner */}
         {selectedFile.status === 'staged' && (
           <div className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -327,15 +363,33 @@ export const InsightSuggestionView: React.FC<InsightSuggestionViewProps> = ({
           </div>
         )}
 
-        {/* NLP / Regex Sanitization Notice for PDF & Extracted Texts */}
-        {selectedFile.status === 'ready' && (selectedFile.sanitizationSummary || selectedFile.type === 'pdf') && (
+        {/* NLP / Regex Sanitization & Continual Handwriting Brain Notice */}
+        {selectedFile.status === 'ready' && (
+          selectedFile.sanitizationSummary ||
+          selectedFile.type === 'pdf' ||
+          selectedFile.isHandwritten ||
+          (selectedFile.appliedBrainCorrections && selectedFile.appliedBrainCorrections.length > 0)
+        ) && (
           <div className="p-3.5 sm:p-4 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-1 min-w-0">
+            <div className="space-y-1.5 min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <Sparkles className="h-4 w-4 text-indigo-600 shrink-0" />
                 <span className="text-xs font-black text-indigo-950 dark:text-indigo-100">
-                  تنقية النصوص اللغوية (NLP & Regex) قبل العرض
+                  {selectedFile.isHandwritten
+                    ? 'قراءة وثيقة بخط اليد + تنقية الأسماء الذكية'
+                    : 'تنقية النصوص والأسماء الذكية (NLP & Brain) قبل العرض'}
                 </span>
+                {selectedFile.isHandwritten && (
+                  <Badge className="bg-amber-500 text-white border-none text-[10px] gap-1">
+                    <PenTool className="h-2.5 w-2.5" />
+                    وثيقة خط يد
+                  </Badge>
+                )}
+                {selectedFile.appliedBrainCorrections && selectedFile.appliedBrainCorrections.length > 0 && (
+                  <Badge className="bg-indigo-600 text-white border-none text-[10px]">
+                    تطبيق {selectedFile.appliedBrainCorrections.length} تصحيح مكتسب من الدماغ
+                  </Badge>
+                )}
                 {selectedFile.reviewed && (
                   <Badge className="bg-emerald-600 text-white border-none text-[10px]">
                     تمت المراجعة اليدوية
@@ -343,9 +397,11 @@ export const InsightSuggestionView: React.FC<InsightSuggestionViewProps> = ({
                 )}
               </div>
               <p className="text-[11px] text-indigo-800/90 dark:text-indigo-200/90 leading-relaxed">
-                {selectedFile.sanitizationSummary && selectedFile.sanitizationSummary.cleanedRecordsCount > 0
+                {selectedFile.appliedBrainCorrections && selectedFile.appliedBrainCorrections.length > 0
+                  ? `صحّح الدماغ المحلي تلقائياً (${selectedFile.appliedBrainCorrections.slice(0, 3).map(c => `"${c.from}" ← "${c.to}"`).join('، ')}) بناءً على تدريباتك السابقة، مع فلترة الأرقام والكلمات غير الاسمية.`
+                  : selectedFile.sanitizationSummary && selectedFile.sanitizationSummary.cleanedRecordsCount > 0
                   ? `تم تنظيف ${selectedFile.sanitizationSummary.cleanedRecordsCount} سجل تلقائياً وإزالة الكلمات غير الاسمية المتكررة (${selectedFile.sanitizationSummary.removedPhrases.join('، ')}).`
-                  : 'تم تطبيق فلترة النصوص والتواريخ تلقائياً. يمكنك مراجعة وتعديل الأسماء والتواريخ يدوياً قبل الحفظ النهائي.'}
+                  : 'تم تطبيق فلترة الأسماء الصارمة ومنع تسرب الأرقام أو الحالات أو العبارات الجدولية إلى حقول الأسماء. أي تعديل تجريه في المراجعة يدرّب الدماغ تلقائياً.'}
               </p>
             </div>
             {onOpenReviewStage && (
@@ -587,6 +643,87 @@ export const InsightSuggestionView: React.FC<InsightSuggestionViewProps> = ({
                   ))}
                 </div>
               )}
+
+              {/* Continual Handwriting & OCR Word Correction Trainer */}
+              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-black text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                    <PenTool className="h-3.5 w-3.5 text-amber-600" />
+                    <span>تدريب الدماغ المستمر على خط اليد وأخطاء OCR</span>
+                  </span>
+                  <span className="text-[10px] font-bold text-slate-500">
+                    مصطلحات خط اليد المتعلَّمة: {brainStatsSnapshot.learnedHandwritingTerms} • قرائن الحقول: {brainStatsSnapshot.learnedFieldCues}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                  <input
+                    type="text"
+                    value={hwWrongText}
+                    onChange={e => setHwWrongText(e.target.value)}
+                    placeholder="النص الخاطئ من خط اليد / OCR (مثال: حمره)"
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs outline-none focus:border-primary"
+                  />
+                  <input
+                    type="text"
+                    value={hwCorrectText}
+                    onChange={e => setHwCorrectText(e.target.value)}
+                    placeholder="التصحيح الصحيح (مثال: حمزة)"
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs outline-none focus:border-primary"
+                  />
+                  <select
+                    value={hwField}
+                    onChange={e => setHwField(e.target.value as any)}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold outline-none"
+                  >
+                    <option value="fullName">حقل الاسم الكامل</option>
+                    <option value="destination">حقل الوجهة</option>
+                    <option value="agency">حقل الوكالة / الجهة</option>
+                    <option value="general">تصحيح عام لكل النصوص</option>
+                  </select>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => {
+                      if (!hwWrongText.trim() || !hwCorrectText.trim()) return;
+                      brain.learnHandwritingCorrection(hwWrongText.trim(), hwCorrectText.trim(), hwField, { force: true });
+                      setHwWrongText('');
+                      setHwCorrectText('');
+                      setHwLexicon(brain.getHandwritingLexicon());
+                      setBrainStatsSnapshot(brain.getBrainStats());
+                    }}
+                    className="rounded-lg font-bold text-xs px-3 h-8 bg-amber-600 hover:bg-amber-700 text-white gap-1"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>تثبيت التصحيح في الدماغ</span>
+                  </Button>
+                </div>
+                {hwLexicon.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {hwLexicon.slice(0, 8).map(entry => (
+                      <div
+                        key={entry.normalizedPattern}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 text-[11px] font-bold text-amber-900 dark:text-amber-200"
+                      >
+                        <span>{entry.rawPattern}</span>
+                        <span className="text-amber-500">←</span>
+                        <span className="text-emerald-700 dark:text-emerald-400">{entry.correctedText}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            brain.removeHandwritingLexiconEntry(entry.normalizedPattern);
+                            setHwLexicon(brain.getHandwritingLexicon());
+                            setBrainStatsSnapshot(brain.getBrainStats());
+                          }}
+                          className="text-rose-500 hover:text-rose-700 mr-0.5"
+                          title="حذف من الذاكرة"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -675,6 +812,365 @@ export const InsightSuggestionView: React.FC<InsightSuggestionViewProps> = ({
             </div>
           )}
         </section>
+
+        {/* Zero-Fake-Data Gate Notice: Rejected Incomplete Rows */}
+        {typeof selectedFile.rejectedInvalidCount === 'number' && selectedFile.rejectedInvalidCount > 0 && (
+          <section className="p-3.5 rounded-2xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-300/80 dark:border-amber-800 flex items-center gap-3 text-xs">
+            <div className="p-2 rounded-xl bg-amber-500 text-white shrink-0">
+              <AlertTriangle className="h-4 w-4" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="font-black text-amber-900 dark:text-amber-200">
+                بوابة التحقق الصارمة — استبعاد {selectedFile.rejectedInvalidCount} صف / سجل غير مكتمل
+              </div>
+              <p className="text-[11px] text-amber-800/90 dark:text-amber-300/90 mt-0.5">
+                تم استبعاد الصفوف التي لا تحتوي على رقم جواز صالح أو اسم إنسان مكتمل (مثل الصفوف الفارغة أو الأرقام الوهمية) ولن يتم إدراج أي بيانات غير حقيقية في الحقول.
+              </p>
+            </div>
+          </section>
+        )}
+
+        {/* Transaction Metadata Summary Card (Visas, Agency Receipts, Memos, Handovers, Permits, Seizure Headers) */}
+        {(selectedFile.memoData ||
+          selectedFile.handoverDeclaration ||
+          selectedFile.visaDetails ||
+          selectedFile.agencyReceipt ||
+          selectedFile.permitDetails ||
+          selectedFile.seizureMeta) && (
+          <section className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-sky-50/80 via-white to-emerald-50/50 dark:from-slate-800 dark:via-slate-800/90 dark:to-slate-900 border border-sky-200/80 dark:border-slate-700 space-y-3 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <FileCheck2 className="h-4 w-4 text-sky-600" />
+                <h4 className="text-sm font-black text-slate-800 dark:text-slate-100">
+                  تفاصيل المعاملة والوثائق المدمجة المستخرجة
+                </h4>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {selectedFile.memoData && (
+                  <Badge className="bg-sky-600 text-white border-none text-[10px]">
+                    {selectedFile.memoData.letterType || 'مذكرة / طلب رسمي'}
+                  </Badge>
+                )}
+                {selectedFile.handoverDeclaration && (
+                  <Badge className="bg-emerald-600 text-white border-none text-[10px]">
+                    {selectedFile.handoverDeclaration.hasFingerprint || selectedFile.handoverDeclaration.isSignedHandover
+                      ? 'إقرار استلام موقّع / مبصوم'
+                      : 'إقرار استلام ومرفقات'}
+                  </Badge>
+                )}
+                {selectedFile.visaDetails && (
+                  <Badge className="bg-indigo-600 text-white border-none text-[10px]">
+                    تأشيرة رقم {selectedFile.visaDetails.visaNumber || '—'}
+                  </Badge>
+                )}
+                {selectedFile.agencyReceipt && (
+                  <Badge className="bg-amber-600 text-white border-none text-[10px]">
+                    سند قبض #{selectedFile.agencyReceipt.bondNumber || 'مرفق'}
+                  </Badge>
+                )}
+                {selectedFile.permitDetails && (
+                  <Badge className="bg-teal-600 text-white border-none text-[10px]">
+                    تصريح تنقل {selectedFile.permitDetails.permitCode || ''}
+                  </Badge>
+                )}
+                {selectedFile.seizureMeta && (
+                  <Badge className="bg-rose-600 text-white border-none text-[10px]">
+                    محضر ضبط #{selectedFile.seizureMeta.recordNumber || '—'}
+                  </Badge>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+              {selectedFile.memoData && (
+                <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-sky-200/70 dark:border-slate-700 space-y-1">
+                  <div className="font-black text-sky-800 dark:text-sky-300 flex items-center gap-1.5">
+                    <Mail className="h-3.5 w-3.5" />
+                    <span>بيانات المذكرة / الطلب</span>
+                  </div>
+                  {selectedFile.memoData.senderEntity && (
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                      الجهة المرسلة: <strong className="text-slate-900 dark:text-slate-100">{selectedFile.memoData.senderEntity}</strong>
+                    </div>
+                  )}
+                  {selectedFile.memoData.recipientEntity && (
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                      موجهة إلى: <strong className="text-slate-900 dark:text-slate-100">{selectedFile.memoData.recipientEntity}</strong>
+                    </div>
+                  )}
+                  {(selectedFile.memoData.memoDate || selectedFile.memoData.memoNumber) && (
+                    <div className="text-[11px] text-slate-500 font-mono">
+                      {selectedFile.memoData.memoNumber ? `رقم: ${selectedFile.memoData.memoNumber} ` : ''}
+                      {selectedFile.memoData.memoDate ? `بتاريخ: ${selectedFile.memoData.memoDate}` : ''}
+                    </div>
+                  )}
+                  {selectedFile.memoData.representativeName && (
+                    <div className="text-[11px] text-emerald-700 dark:text-emerald-400 font-semibold">
+                      المندوب: {selectedFile.memoData.representativeName}
+                      {selectedFile.memoData.representativeIdNumber ? ` (هوية: ${selectedFile.memoData.representativeIdNumber})` : ''}
+                    </div>
+                  )}
+                  {(selectedFile.memoData.agencyPhone || selectedFile.memoData.representativePhone) && (
+                    <div className="text-[11px] text-slate-500 font-mono" dir="ltr">
+                      {[selectedFile.memoData.agencyPhone, selectedFile.memoData.representativePhone].filter(Boolean).join(' • ')}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {selectedFile.handoverDeclaration && (
+                <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-emerald-200/70 dark:border-slate-700 space-y-1">
+                  <div className="font-black text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span>بيانات إقرار الاستلام والتفويض</span>
+                  </div>
+                  {selectedFile.handoverDeclaration.recipientName && (
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                      المستلم: <strong className="text-slate-900 dark:text-slate-100">{selectedFile.handoverDeclaration.recipientName}</strong>
+                    </div>
+                  )}
+                  {selectedFile.handoverDeclaration.recipientIdOrPassport && (
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300 font-mono">
+                      رقم هوية المستلم: <strong>{selectedFile.handoverDeclaration.recipientIdOrPassport}</strong>
+                    </div>
+                  )}
+                  {selectedFile.handoverDeclaration.ownerName && (
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                      صاحب الجواز: <strong>{selectedFile.handoverDeclaration.ownerName}</strong>
+                      {selectedFile.handoverDeclaration.ownerPassportNumber ? ` (${selectedFile.handoverDeclaration.ownerPassportNumber})` : ''}
+                    </div>
+                  )}
+                  {selectedFile.handoverDeclaration.recipientPhone && (
+                    <div className="text-[11px] text-slate-500 font-mono" dir="ltr">
+                      {selectedFile.handoverDeclaration.recipientPhone}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {selectedFile.visaDetails && (
+                <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-indigo-200/70 dark:border-slate-700 space-y-1">
+                  <div className="font-black text-indigo-800 dark:text-indigo-300 flex items-center gap-1.5">
+                    <CreditCard className="h-3.5 w-3.5" />
+                    <span>بيانات التأشيرة المدمجة</span>
+                  </div>
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300 font-mono">
+                    تأشيرة: <strong>{selectedFile.visaDetails.visaNumber || '—'}</strong>
+                    {selectedFile.visaDetails.applicationNumber ? ` • طلب: ${selectedFile.visaDetails.applicationNumber}` : ''}
+                  </div>
+                  {selectedFile.visaDetails.sponsorName && (
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                      المستقدم / الكفيل: <strong>{selectedFile.visaDetails.sponsorName}</strong>
+                    </div>
+                  )}
+                  {(selectedFile.visaDetails.occupation || selectedFile.visaDetails.entryType) && (
+                    <div className="text-[11px] text-slate-500">
+                      {selectedFile.visaDetails.occupation} {selectedFile.visaDetails.entryType ? `(${selectedFile.visaDetails.entryType})` : ''}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {selectedFile.agencyReceipt && (
+                <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-amber-200/70 dark:border-slate-700 space-y-1">
+                  <div className="font-black text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                    <Receipt className="h-3.5 w-3.5" />
+                    <span>بيانات سند الوكالة المالي</span>
+                  </div>
+                  {selectedFile.agencyReceipt.agencyName && (
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                      الوكالة: <strong>{selectedFile.agencyReceipt.agencyName}</strong>
+                    </div>
+                  )}
+                  {(selectedFile.agencyReceipt.bondNumber || selectedFile.agencyReceipt.destination) && (
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300 font-mono">
+                      {selectedFile.agencyReceipt.bondNumber ? `سند #${selectedFile.agencyReceipt.bondNumber} ` : ''}
+                      {selectedFile.agencyReceipt.destination ? `— ${selectedFile.agencyReceipt.destination}` : ''}
+                    </div>
+                  )}
+                  {(selectedFile.agencyReceipt.agencyPhone || selectedFile.agencyReceipt.clientPhones) && (
+                    <div className="text-[11px] text-slate-500 font-mono" dir="ltr">
+                      {[selectedFile.agencyReceipt.agencyPhone, selectedFile.agencyReceipt.clientPhones].filter(Boolean).join(' • ')}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {selectedFile.permitDetails && (
+                <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-teal-200/70 dark:border-slate-700 space-y-1">
+                  <div className="font-black text-teal-800 dark:text-teal-300 flex items-center gap-1.5">
+                    <FileText className="h-3.5 w-3.5" />
+                    <span>تفاصيل تصريح التنقل</span>
+                  </div>
+                  {selectedFile.permitDetails.delegationName && (
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                      الجهة / الوفد: <strong>{selectedFile.permitDetails.delegationName}</strong>
+                    </div>
+                  )}
+                  {selectedFile.permitDetails.authorizedRoute && (
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                      خط السير: <strong>{selectedFile.permitDetails.authorizedRoute}</strong>
+                    </div>
+                  )}
+                  {(selectedFile.permitDetails.delegationHead || selectedFile.permitDetails.passportNumber) && (
+                    <div className="text-[11px] text-slate-500">
+                      {selectedFile.permitDetails.delegationHead ? `المسؤول: ${selectedFile.permitDetails.delegationHead} ` : ''}
+                      {selectedFile.permitDetails.passportNumber ? `(جواز: ${selectedFile.permitDetails.passportNumber})` : ''}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {selectedFile.seizureMeta && (
+                <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-rose-200/70 dark:border-slate-700 space-y-1">
+                  <div className="font-black text-rose-800 dark:text-rose-300 flex items-center gap-1.5">
+                    <Layers className="h-3.5 w-3.5" />
+                    <span>بيانات محضر الضبط الميداني</span>
+                  </div>
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                    النقطة: <strong>{selectedFile.seizureMeta.seizurePort || 'غير محدد'}</strong>
+                    {selectedFile.seizureMeta.recordNumber ? ` • محضر #${selectedFile.seizureMeta.recordNumber}` : ''}
+                  </div>
+                  {selectedFile.seizureMeta.driverName && (
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                      السائق: <strong>{selectedFile.seizureMeta.driverName}</strong>
+                    </div>
+                  )}
+                  {selectedFile.seizureMeta.handoverStatusNote && (
+                    <div className="text-[11px] text-emerald-700 dark:text-emerald-400 font-bold">
+                      تأشيرة التسليم: {selectedFile.seizureMeta.handoverStatusNote}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* Flight / Freight Manifest Details (UNHAS / Air-Tec / MSF) */}
+        {selectedFile.mofaRequest?.flightDetails && (
+          <section className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-blue-50/80 via-white to-indigo-50/50 dark:from-slate-800 dark:via-slate-800/90 dark:to-slate-900 border border-blue-200/80 dark:border-slate-700 space-y-3 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                {selectedFile.mofaRequest.flightDetails.cargoItems?.length && selectedFile.mofaRequest.beneficiaries.length === 0 ? (
+                  <Package className="h-4 w-4 text-amber-600" />
+                ) : (
+                  <Plane className="h-4 w-4 text-blue-600" />
+                )}
+                <h4 className="text-sm font-black text-slate-800 dark:text-slate-100">
+                  تفاصيل المانيفست والرحلة الجوية والشحن ({selectedFile.mofaRequest.requestType})
+                </h4>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <Badge className="bg-blue-600 text-white border-none text-[10px] font-mono">
+                  {selectedFile.mofaRequest.flightDetails.callSign || selectedFile.mofaRequest.memoNumber}
+                </Badge>
+                {selectedFile.mofaRequest.flightDetails.aircraftRegistration && (
+                  <Badge variant="outline" className="bg-white dark:bg-slate-900 text-[10px] font-mono">
+                    {selectedFile.mofaRequest.flightDetails.aircraftRegistration}
+                  </Badge>
+                )}
+                {typeof selectedFile.mofaRequest.flightDetails.totalPassengers === 'number' && selectedFile.mofaRequest.flightDetails.totalPassengers > 0 && (
+                  <Badge className="bg-emerald-600 text-white border-none text-[10px]">
+                    {selectedFile.mofaRequest.flightDetails.totalPassengers} راكب
+                  </Badge>
+                )}
+                {selectedFile.mofaRequest.flightDetails.cargoItems && selectedFile.mofaRequest.flightDetails.cargoItems.length > 0 && (
+                  <Badge className="bg-amber-600 text-white border-none text-[10px]">
+                    {selectedFile.mofaRequest.flightDetails.totalPacks || selectedFile.mofaRequest.flightDetails.cargoItems.length} طرد ({selectedFile.mofaRequest.flightDetails.totalCargoKg || 0} كجم)
+                  </Badge>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 text-xs bg-white/90 dark:bg-slate-900 p-3 rounded-xl border border-blue-100 dark:border-slate-700">
+              <div>
+                <span className="text-[10px] text-slate-400 block">المشغّل / المنظمة</span>
+                <strong className="text-slate-800 dark:text-slate-100">{selectedFile.mofaRequest.flightDetails.operatorName || selectedFile.mofaRequest.organization}</strong>
+              </div>
+              <div>
+                <span className="text-[10px] text-slate-400 block">مسار الرحلة</span>
+                <strong className="font-mono text-blue-900 dark:text-blue-300">{selectedFile.mofaRequest.flightDetails.route || '—'}</strong>
+              </div>
+              <div>
+                <span className="text-[10px] text-slate-400 block">تاريخ الرحلة</span>
+                <strong className="font-mono text-slate-800 dark:text-slate-100">{selectedFile.mofaRequest.flightDetails.flightDate || selectedFile.mofaRequest.memoDate}</strong>
+              </div>
+              <div>
+                <span className="text-[10px] text-slate-400 block">الطراز / التسجيل</span>
+                <strong className="font-mono text-slate-800 dark:text-slate-100">
+                  {[selectedFile.mofaRequest.flightDetails.aircraftType, selectedFile.mofaRequest.flightDetails.aircraftRegistration].filter(Boolean).join(' • ') || '—'}
+                </strong>
+              </div>
+            </div>
+
+            {selectedFile.mofaRequest.flightDetails.legs && selectedFile.mofaRequest.flightDetails.legs.length > 0 && (
+              <div className="overflow-x-auto adaptive-scroll-region rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                <table className="w-full text-right text-[11px]">
+                  <thead className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold border-b border-slate-200 dark:border-slate-700">
+                    <tr>
+                      <th className="p-2">المقطع</th>
+                      <th className="p-2">من ← إلى</th>
+                      <th className="p-2">المغادرة (ETD)</th>
+                      <th className="p-2">الوصول (ETA)</th>
+                      <th className="p-2">الركاب</th>
+                      <th className="p-2">الشحن (كجم)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {selectedFile.mofaRequest.flightDetails.legs.map((leg, lIdx) => (
+                      <tr key={lIdx}>
+                        <td className="p-2 font-mono text-slate-500">#{lIdx + 1}</td>
+                        <td className="p-2 font-mono font-bold text-blue-900 dark:text-blue-300">{leg.legName}</td>
+                        <td className="p-2 font-mono text-slate-600 dark:text-slate-300">{leg.etdUtc || leg.etdLocal || '—'}</td>
+                        <td className="p-2 font-mono text-slate-600 dark:text-slate-300">{leg.etaUtc || leg.etaLocal || '—'}</td>
+                        <td className="p-2 font-mono">{leg.totalPax ?? leg.paxOn ?? '—'}</td>
+                        <td className="p-2 font-mono">{leg.totalFreightKg !== undefined ? `${leg.totalFreightKg} كجم` : (leg.freightOnKg !== undefined ? `${leg.freightOnKg} كجم` : '—')}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {selectedFile.mofaRequest.flightDetails.cargoItems && selectedFile.mofaRequest.flightDetails.cargoItems.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-xs font-black text-amber-900 dark:text-amber-300 flex items-center gap-1.5">
+                  <Package className="h-3.5 w-3.5 text-amber-600" />
+                  <span>بوالص الشحن الجوي والطرود الإغاثية ({selectedFile.mofaRequest.flightDetails.cargoItems.length} بند — إجمالي {selectedFile.mofaRequest.flightDetails.totalCargoKg || 0} كجم)</span>
+                </div>
+                <div className="overflow-x-auto adaptive-scroll-region rounded-xl border border-amber-200/80 dark:border-slate-700 bg-white dark:bg-slate-900">
+                  <table className="w-full text-right text-[11px]">
+                    <thead className="bg-amber-50 dark:bg-slate-800 text-amber-950 dark:text-amber-200 font-bold border-b border-amber-200/70 dark:border-slate-700">
+                      <tr>
+                        <th className="p-2">#</th>
+                        <th className="p-2">رقم البوليصة / الشحنة</th>
+                        <th className="p-2">وصف المحتوى</th>
+                        <th className="p-2">الجهة / المنظمة</th>
+                        <th className="p-2">العدد</th>
+                        <th className="p-2">الوزن (كجم)</th>
+                        <th className="p-2">المسار / الملاحظة</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {selectedFile.mofaRequest.flightDetails.cargoItems.slice(0, 12).map((c, cIdx) => (
+                        <tr key={c.id || cIdx}>
+                          <td className="p-2 font-mono text-slate-400">{cIdx + 1}</td>
+                          <td className="p-2 font-mono font-bold text-primary">{c.awbNumber || c.shippingNumber || c.bookNumber || '—'}</td>
+                          <td className="p-2 font-semibold text-slate-800 dark:text-slate-100">{c.description}</td>
+                          <td className="p-2 text-slate-600 dark:text-slate-300">{c.agency || c.org || '—'}</td>
+                          <td className="p-2 font-mono">{c.packsCount ?? 1}</td>
+                          <td className="p-2 font-mono font-bold text-amber-700 dark:text-amber-400">{c.weightKg !== undefined ? `${c.weightKg} كجم` : '—'}</td>
+                          <td className="p-2 text-slate-500">{[c.routing || `${c.startPoint || ''} ${c.endPoint ? '← ' + c.endPoint : ''}`.trim(), c.remark].filter(Boolean).join(' • ') || '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Key Extracted Entities Showcase (Names, Passports, Nationalities, etc.) */}
         <section>
@@ -868,11 +1364,11 @@ export const InsightSuggestionView: React.FC<InsightSuggestionViewProps> = ({
               </div>
             </div>
 
-            {/* Desktop Bounded Sticky Table */}
-            <div className="hidden md:block border border-slate-200 dark:border-slate-700 rounded-2xl overflow-hidden bg-white dark:bg-slate-800 shadow-xs">
-              <div className="overflow-auto max-h-60 adaptive-scroll-region">
+            {/* Desktop Responsive Table (No sticky thead) */}
+            <div className="hidden md:block border border-slate-200 dark:border-slate-700 rounded-2xl bg-white dark:bg-slate-800 shadow-xs">
+              <div className="overflow-x-auto adaptive-scroll-region">
                 <table className="w-full text-right text-xs">
-                  <thead className="bg-slate-50 dark:bg-slate-800/95 text-slate-600 dark:text-slate-400 font-bold border-b border-slate-200 dark:border-slate-700 sticky top-0 z-10">
+                  <thead className="bg-slate-50 dark:bg-slate-800/95 text-slate-600 dark:text-slate-400 font-bold border-b border-slate-200 dark:border-slate-700">
                     <tr>
                       <th className="p-3 w-12 text-center">م</th>
                       <th className="p-3">الإسم</th>
@@ -969,8 +1465,8 @@ export const InsightSuggestionView: React.FC<InsightSuggestionViewProps> = ({
         )}
       </div>
 
-      {/* 3. Pinned Footer with Confirmation & Navigation */}
-      <div className="p-3.5 sm:p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/95 dark:bg-slate-900/95 backdrop-blur-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 shrink-0 z-10">
+      {/* 3. Footer Bar (scrolls naturally with window) */}
+      <div className="p-3.5 sm:p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
         <div className="flex items-center gap-2 text-xs text-slate-500 min-w-0">
           <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
           <span className="truncate">الملف جاهز للاستيراد والدمج الذكي (SmartMerge) في وحدة {currentModuleName}.</span>

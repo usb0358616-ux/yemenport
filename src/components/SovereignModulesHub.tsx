@@ -1211,7 +1211,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
           {/* Desktop Scrollable Table */}
           <div className="hidden md:block adaptive-table-container rounded-2xl border bg-card">
             <table className="w-full min-w-[820px] text-xs text-right">
-              <thead className="sticky top-0 z-10 bg-slate-100/95 backdrop-blur-xs border-b shadow-2xs">
+              <thead className="bg-slate-100 border-b">
                 <tr>
                   <th className="p-3">رقم الإقامة</th>
                   <th className="p-3">الاسم الكامل</th>
@@ -1675,7 +1675,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
           {/* Desktop Scrollable Table */}
           <div className="hidden md:block adaptive-table-container rounded-2xl border bg-card">
             <table className="w-full min-w-[780px] text-xs text-right">
-              <thead className="sticky top-0 z-10 bg-slate-100/95 backdrop-blur-xs border-b shadow-2xs">
+              <thead className="bg-slate-100 border-b">
                 <tr>
                   <th className="p-3">الوقت والتاريخ</th>
                   <th className="p-3">الضابط / المستخدم</th>
@@ -1798,8 +1798,8 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
 
       {/* Modal: New Seizure (with Single + Batch Mode & Smart Alerts) */}
       <Dialog open={newSeizureOpen} onOpenChange={setNewSeizureOpen}>
-        <DialogContent className="max-w-2xl w-[95vw] max-h-[92dvh] p-0 flex flex-col overflow-hidden text-right" dir="rtl" onKeyDown={handleEnterAdvanceFocus}>
-          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 shrink-0 pl-10">
+        <DialogContent className="max-w-2xl w-[95vw] max-h-[92dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region text-right" dir="rtl" onKeyDown={handleEnterAdvanceFocus}>
+          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 pl-10">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <DialogTitle>إنشاء محضر ضبط جواز سفر</DialogTitle>
@@ -1823,7 +1823,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
               </div>
             </div>
           </DialogHeader>
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden adaptive-scroll-region p-4 sm:p-5 space-y-3 text-xs">
+          <div className="p-4 sm:p-5 space-y-3 text-xs">
             {pendingHubDraft?.module === 'hub_seizure_v1' && !seizureBatchMode && (
               <DraftRecoveryBanner
                 savedAt={pendingHubDraft.savedAt}
@@ -1951,7 +1951,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
               <Input value={seizureForm.reason} onChange={(e) => setSeizureForm({ ...seizureForm, reason: e.target.value })} placeholder="اشتباه تزوير، تعديل صور، بلاغ ضبط سابق..." />
             </div>
           </div>
-          <div className="shrink-0 p-3.5 sm:p-4 border-t bg-slate-50/95 backdrop-blur-xs flex justify-end gap-2">
+          <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setNewSeizureOpen(false)}>إلغاء</Button>
             <Button onClick={handleSaveSeizure}>{seizureBatchMode ? `اعتماد المحاضر (${seizureBatchRows.filter(r => r.passportNumber.trim()).length})` : 'اعتماد المحضر'}</Button>
           </div>
@@ -1960,12 +1960,12 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
 
       {/* Modal: New Migrant */}
       <Dialog open={newMigrantOpen} onOpenChange={setNewMigrantOpen}>
-        <DialogContent className="max-w-xl w-[95vw] max-h-[92dvh] p-0 flex flex-col overflow-hidden text-right" dir="rtl" onKeyDown={handleEnterAdvanceFocus}>
-          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 shrink-0 pl-10">
+        <DialogContent className="max-w-xl w-[95vw] max-h-[92dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region text-right" dir="rtl" onKeyDown={handleEnterAdvanceFocus}>
+          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 pl-10">
             <DialogTitle>تسجيل وضبط مهاجر غير نظامي</DialogTitle>
             <DialogDescription>قيد بيانات المهاجر، نقطة التسلل، وإجراءات الإيواء والترحيل.</DialogDescription>
           </DialogHeader>
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden adaptive-scroll-region p-4 sm:p-5 space-y-3 text-xs">
+          <div className="p-4 sm:p-5 space-y-3 text-xs">
             <LiveFormAlertsBanner
               watchlistCheck={checkLiveWatchlistMatch('', migrantForm.fullName || '')}
             />
@@ -1997,7 +1997,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
               <div><label className="text-muted-foreground block mb-1">مركز الإيواء:</label><Input value={migrantForm.shelterCenter} onChange={(e) => setMigrantForm({ ...migrantForm, shelterCenter: e.target.value })} /></div>
             </div>
           </div>
-          <div className="shrink-0 p-3.5 sm:p-4 border-t bg-slate-50/95 backdrop-blur-xs flex justify-end gap-2">
+          <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setNewMigrantOpen(false)}>إلغاء</Button>
             <Button onClick={handleSaveMigrant}>حفظ وقيد المهاجر</Button>
           </div>
@@ -2006,12 +2006,12 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
 
       {/* Modal: New Permit (with Inline Batch Manifest + Quick Duration Presets + Draft Auto-Save) */}
       <Dialog open={newPermitOpen} onOpenChange={setNewPermitOpen}>
-        <DialogContent className="max-w-2xl w-[95vw] max-h-[92dvh] p-0 flex flex-col overflow-hidden text-right" dir="rtl" onKeyDown={handleEnterAdvanceFocus}>
-          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 shrink-0 pl-10">
+        <DialogContent className="max-w-2xl w-[95vw] max-h-[92dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region text-right" dir="rtl" onKeyDown={handleEnterAdvanceFocus}>
+          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 pl-10">
             <DialogTitle>إصدار تصريح أمني للتحرك الداخلي</DialogTitle>
             <DialogDescription>تصريح خط السير للوفود والمنظمات الدولية مع كشف المرافقين ومدد الصلاحية السريعة.</DialogDescription>
           </DialogHeader>
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden adaptive-scroll-region p-4 sm:p-5 space-y-3 text-xs">
+          <div className="p-4 sm:p-5 space-y-3 text-xs">
             {pendingHubDraft?.module === 'hub_permit_v1' && (
               <DraftRecoveryBanner
                 savedAt={pendingHubDraft.savedAt}
@@ -2118,7 +2118,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
               createEmptyRow={() => ({ fullName: '', passportNumber: '', nationality: 'اليمن', role: 'مرافق' })}
             />
           </div>
-          <div className="shrink-0 p-3.5 sm:p-4 border-t bg-slate-50/95 backdrop-blur-xs flex justify-end gap-2">
+          <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setNewPermitOpen(false)}>إلغاء</Button>
             <Button onClick={handleSavePermit}>إصدار التصريح فوراً</Button>
           </div>
@@ -2127,12 +2127,12 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
 
       {/* Modal: New Correspondence */}
       <Dialog open={newCorrespondenceOpen} onOpenChange={setNewCorrespondenceOpen}>
-        <DialogContent className="max-w-xl w-[95vw] max-h-[92dvh] p-0 flex flex-col overflow-hidden text-right" dir="rtl" onKeyDown={handleEnterAdvanceFocus}>
-          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 shrink-0 pl-10">
+        <DialogContent className="max-w-xl w-[95vw] max-h-[92dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region text-right" dir="rtl" onKeyDown={handleEnterAdvanceFocus}>
+          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 pl-10">
             <DialogTitle>صياغة برقية أو مذكرة رسمية</DialogTitle>
             <DialogDescription>وفق النماذج القانونية لوزارة الداخلية ومصلحة الجوازات.</DialogDescription>
           </DialogHeader>
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden adaptive-scroll-region p-4 sm:p-5 space-y-3 text-xs">
+          <div className="p-4 sm:p-5 space-y-3 text-xs">
             <div>
               <label className="text-muted-foreground block mb-1">نوع المكاتبة:</label>
               <Select value={corrForm.letterType} onValueChange={(v) => setCorrForm({ ...corrForm, letterType: v as any })}>
@@ -2220,7 +2220,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
               </div>
             </div>
           </div>
-          <div className="shrink-0 p-3.5 sm:p-4 border-t bg-slate-50/95 backdrop-blur-xs flex justify-end gap-2">
+          <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setNewCorrespondenceOpen(false)}>إلغاء</Button>
             <Button onClick={handleSaveCorrespondence}>اعتماد وإرسال البرقية</Button>
           </div>
@@ -2229,14 +2229,14 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
 
       {/* Modal: Set Port Supervisor / Officer */}
       <Dialog open={portSupervisorDialogOpen} onOpenChange={setPortSupervisorDialogOpen}>
-        <DialogContent className="max-w-md w-[95vw] max-h-[92dvh] p-0 flex flex-col overflow-hidden text-right" dir="rtl">
-          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 shrink-0 pl-10">
+        <DialogContent className="max-w-md w-[95vw] max-h-[92dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region text-right" dir="rtl">
+          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 pl-10">
             <DialogTitle>إدراج / تعيين ضابط المنفذ</DialogTitle>
             <DialogDescription>
               {selectedPortForSupervisor?.name} ({selectedPortForSupervisor?.category} - محافظة {selectedPortForSupervisor?.governorate})
             </DialogDescription>
           </DialogHeader>
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden adaptive-scroll-region p-4 sm:p-5 space-y-4 text-xs">
+          <div className="p-4 sm:p-5 space-y-4 text-xs">
             <div>
               <label className="text-slate-700 font-bold block mb-1.5">اسم ورتبة ضابط المنفذ / مشرف النوبة:</label>
               <Input
@@ -2266,7 +2266,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
               </div>
             )}
           </div>
-          <div className="shrink-0 p-3.5 sm:p-4 border-t bg-slate-50/95 backdrop-blur-xs flex justify-end gap-2">
+          <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setPortSupervisorDialogOpen(false)}>إلغاء</Button>
             <Button onClick={handleSavePortSupervisor} className="bg-primary hover:bg-primary/90 text-white font-bold">
               حفظ ضابط المنفذ
@@ -2277,12 +2277,12 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
 
       {/* Modal: New Refugee */}
       <Dialog open={newRefugeeOpen} onOpenChange={setNewRefugeeOpen}>
-        <DialogContent className="max-w-xl w-[95vw] max-h-[92dvh] p-0 flex flex-col overflow-hidden text-right" dir="rtl" onKeyDown={handleEnterAdvanceFocus}>
-          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 shrink-0 pl-10">
+        <DialogContent className="max-w-xl w-[95vw] max-h-[92dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region text-right" dir="rtl" onKeyDown={handleEnterAdvanceFocus}>
+          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 pl-10">
             <DialogTitle>تسجيل لاجئ وتصريح حماية مؤقتة (UNHCR)</DialogTitle>
             <DialogDescription>إدراج بيانات اللاجئ والتحقق الأمني وإصدار بطاقة تصريح برمز QR.</DialogDescription>
           </DialogHeader>
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden adaptive-scroll-region p-4 sm:p-5 space-y-3 text-xs">
+          <div className="p-4 sm:p-5 space-y-3 text-xs">
             <LiveFormAlertsBanner
               lookupMatch={refugeeForm.unhcrNumber ? lookupPersonByPassportOrId(refugeeForm.unhcrNumber) : null}
               onApplyAutoFill={(m: PersonLookupResult) =>
@@ -2316,7 +2316,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
               <div><label className="text-muted-foreground block mb-1">رقم الهاتف:</label><Input value={refugeeForm.phone} onChange={(e) => setRefugeeForm({ ...refugeeForm, phone: e.target.value })} dir="ltr" className="font-mono" /></div>
             </div>
           </div>
-          <div className="shrink-0 p-3.5 sm:p-4 border-t bg-slate-50/95 backdrop-blur-xs flex justify-end gap-2">
+          <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setNewRefugeeOpen(false)}>إلغاء</Button>
             <Button onClick={handleSaveRefugee}>اعتماد وإصدار التصريح</Button>
           </div>
@@ -2325,12 +2325,12 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
 
       {/* Modal: New Foreigner Resident */}
       <Dialog open={newForeignerOpen} onOpenChange={setNewForeignerOpen}>
-        <DialogContent className="max-w-xl w-[95vw] max-h-[92dvh] p-0 flex flex-col overflow-hidden text-right" dir="rtl" onKeyDown={handleEnterAdvanceFocus}>
-          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 shrink-0 pl-10">
+        <DialogContent className="max-w-xl w-[95vw] max-h-[92dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region text-right" dir="rtl" onKeyDown={handleEnterAdvanceFocus}>
+          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 pl-10">
             <DialogTitle>قيد إقامة وافد أجنبي</DialogTitle>
             <DialogDescription>تعبئة تلقائية من السجلات، تحقق من التكرار، وربط مباشر بجهة العمل أو الكفيل.</DialogDescription>
           </DialogHeader>
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden adaptive-scroll-region p-4 sm:p-5 space-y-3 text-xs">
+          <div className="p-4 sm:p-5 space-y-3 text-xs">
             {pendingHubDraft?.module === 'hub_foreigner_v1' && (
               <DraftRecoveryBanner
                 savedAt={pendingHubDraft.savedAt}
@@ -2399,7 +2399,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
               </div>
             </div>
           </div>
-          <div className="shrink-0 p-3.5 sm:p-4 border-t bg-slate-50/95 backdrop-blur-xs flex justify-end gap-2">
+          <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setNewForeignerOpen(false)}>إلغاء</Button>
             <Button onClick={handleSaveForeigner}>حفظ وقيد الإقامة</Button>
           </div>
@@ -2408,12 +2408,12 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
 
       {/* Modal: New Citizenship / Marriage Case */}
       <Dialog open={newCitizenshipOpen} onOpenChange={setNewCitizenshipOpen}>
-        <DialogContent className="max-w-xl w-[95vw] max-h-[92dvh] p-0 flex flex-col overflow-hidden text-right" dir="rtl" onKeyDown={handleEnterAdvanceFocus}>
-          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 shrink-0 pl-10">
+        <DialogContent className="max-w-xl w-[95vw] max-h-[92dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region text-right" dir="rtl" onKeyDown={handleEnterAdvanceFocus}>
+          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 pl-10">
             <DialogTitle>فتح معاملة جنسية / زواج مختلط / وثيقة خاصة</DialogTitle>
             <DialogDescription>توثيق المعاملة وربطها بمؤشر الاستجابة الزمني المعتمد (SLA).</DialogDescription>
           </DialogHeader>
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden adaptive-scroll-region p-4 sm:p-5 space-y-3 text-xs">
+          <div className="p-4 sm:p-5 space-y-3 text-xs">
             {pendingHubDraft?.module === 'hub_citizenship_v1' && (
               <DraftRecoveryBanner
                 savedAt={pendingHubDraft.savedAt}
@@ -2488,7 +2488,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
               <Input value={citizenshipForm.notes} onChange={(e) => setCitizenshipForm({ ...citizenshipForm, notes: e.target.value })} />
             </div>
           </div>
-          <div className="shrink-0 p-3.5 sm:p-4 border-t bg-slate-50/95 backdrop-blur-xs flex justify-end gap-2">
+          <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setNewCitizenshipOpen(false)}>إلغاء</Button>
             <Button onClick={handleSaveCitizenship}>قيد وإحالة المعاملة</Button>
           </div>
@@ -2497,12 +2497,12 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
 
       {/* Modal: New Monitored Company */}
       <Dialog open={newCompanyOpen} onOpenChange={setNewCompanyOpen}>
-        <DialogContent className="max-w-xl w-[95vw] max-h-[92dvh] p-0 flex flex-col overflow-hidden text-right" dir="rtl" onKeyDown={handleEnterAdvanceFocus}>
-          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 shrink-0 pl-10">
+        <DialogContent className="max-w-xl w-[95vw] max-h-[92dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region text-right" dir="rtl" onKeyDown={handleEnterAdvanceFocus}>
+          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 pl-10">
             <DialogTitle>إدراج شركة أو وكالة ضمن الرقابة الأمنية</DialogTitle>
             <DialogDescription>قيد التراخيص الأمنية لشركات الحج والعمرة، الصرافة، السفر، التوظيف، والتأمين.</DialogDescription>
           </DialogHeader>
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden adaptive-scroll-region p-4 sm:p-5 space-y-3 text-xs">
+          <div className="p-4 sm:p-5 space-y-3 text-xs">
             <LiveFormAlertsBanner
               duplicateCheck={companyForm.companyName ? checkDuplicateEntry('company', companyForm.companyName) : undefined}
             />
@@ -2536,7 +2536,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
               <div><label className="text-muted-foreground block mb-1">رقم الهاتف:</label><Input value={companyForm.phone} onChange={(e) => setCompanyForm({ ...companyForm, phone: e.target.value })} dir="ltr" className="font-mono" /></div>
             </div>
           </div>
-          <div className="shrink-0 p-3.5 sm:p-4 border-t bg-slate-50/95 backdrop-blur-xs flex justify-end gap-2">
+          <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setNewCompanyOpen(false)}>إلغاء</Button>
             <Button onClick={handleSaveCompany}>اعتماد الترخيص الأمني</Button>
           </div>
@@ -2545,7 +2545,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
 
       {/* Modal: Agency Linked Visas Dossier */}
       <Dialog open={!!selectedAgencyForVisas} onOpenChange={(openState) => !openState && closeAgencyVisasModal()}>
-        <DialogContent className="max-w-5xl w-[95vw] h-[92dvh] max-h-[92dvh] p-0 flex flex-col overflow-hidden text-right" dir="rtl">
+        <DialogContent className="max-w-5xl w-[95vw] max-h-[92dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region text-right" dir="rtl">
           {selectedAgencyForVisas && (() => {
             const agencyStats = getAgencyVisaStats(selectedAgencyForVisas, travelers);
             const normAgencyQ = normalizeArabic(agencyVisaSearch);
@@ -2568,7 +2568,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
 
             return (
               <>
-                <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 shrink-0 pl-10">
+                <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 pl-10">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
                       <DialogTitle className="text-base sm:text-lg font-bold flex items-center gap-2">
@@ -2582,9 +2582,9 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
                   </div>
                 </DialogHeader>
 
-                <div className="flex-1 min-h-0 flex flex-col overflow-hidden p-4 sm:p-5 gap-3.5">
+                <div className="p-4 sm:p-5 space-y-3.5">
                   {/* Stats + Filter Toolbar */}
-                  <div className="grid grid-cols-3 gap-2.5 shrink-0">
+                  <div className="grid grid-cols-3 gap-2.5">
                     <div className="bg-slate-50 border rounded-xl p-2.5 text-center">
                       <span className="text-[11px] text-slate-500 block">إجمالي التأشيرات</span>
                       <span className="text-lg font-black font-mono tabular-nums text-slate-900">{agencyStats.totalVisas}</span>
@@ -2639,7 +2639,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
                   </div>
 
                   {/* Mobile Vertical Cards View */}
-                  <div className="md:hidden flex-1 min-h-0 overflow-y-auto adaptive-scroll-region space-y-2.5 border rounded-xl p-2.5 bg-slate-50/50">
+                  <div className="md:hidden space-y-2.5 border rounded-xl p-2.5 bg-slate-50/50">
                     {filteredAgencyVisas.length === 0 ? (
                       <div className="text-center py-10 text-xs text-muted-foreground">لا توجد تأشيرات مطابقة</div>
                     ) : (
@@ -2677,9 +2677,9 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
                   </div>
 
                   {/* Desktop Scrollable Table */}
-                  <div className="hidden md:block flex-1 min-h-0 overflow-auto adaptive-scroll-region border rounded-xl bg-white">
+                  <div className="hidden md:block overflow-x-auto adaptive-scroll-region border rounded-xl bg-white">
                     <table className="w-full min-w-[760px] text-xs text-right">
-                      <thead className="sticky top-0 z-10 bg-slate-100/95 backdrop-blur-xs border-b font-bold text-slate-700">
+                      <thead className="bg-slate-100 border-b font-bold text-slate-700">
                         <tr>
                           <th className="p-2.5 text-center w-12">م</th>
                           <th className="p-2.5">الإسم</th>
@@ -2725,7 +2725,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
                   </div>
                 </div>
 
-                <DialogFooter className="p-3.5 sm:p-4 border-t bg-slate-50/95 backdrop-blur-xs shrink-0 flex flex-col sm:flex-row sm:justify-between gap-2">
+                <DialogFooter className="p-3.5 sm:p-4 border-t bg-slate-50 flex flex-col sm:flex-row sm:justify-between gap-2">
                   <div className="flex flex-wrap gap-2">
                     <Button
                       variant="outline"

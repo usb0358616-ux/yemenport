@@ -93,11 +93,9 @@ export function DocumentProcessorModal({
   const [filterType, setFilterType] = useState<'all' | 'new' | 'matched'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [targetDestination, setTargetDestination] = useState<
-    'travelers' | 'seizures' | 'migrants' | 'refugees' | 'foreigners' | 'mofa_visas' | 'permits' | 'reports'
-  >(defaultDestination as any);
+  const [targetDestination, setTargetDestination] = useState<SovereignDepartment>(defaultDestination as SovereignDepartment);
   const [detectedInfo, setDetectedInfo] = useState<{
-    department: 'travelers' | 'seizures' | 'migrants' | 'refugees' | 'foreigners' | 'mofa_visas' | 'permits' | 'reports';
+    department: SovereignDepartment;
     reason: string;
     label: string;
   } | null>(null);
@@ -361,6 +359,10 @@ export function DocumentProcessorModal({
 
       selectedRecords.forEach((rec, i) => {
         const idNum = (rec.data.idNumber || '').trim();
+        const travelerName = `${rec.data.firstName || ''} ${rec.data.secondName || ''} ${rec.data.lastName || ''}`.trim();
+        if (!idNum || idNum === 'غير محدد' || !travelerName || travelerName === 'غير محدد') {
+          return;
+        }
         const existing = existingSeizures.find(s => s.passportNumber.trim() === idNum);
 
         if (existing) {
@@ -371,8 +373,8 @@ export function DocumentProcessorModal({
           existingSeizures.unshift({
             id: generateId(),
             recordNumber: `محضر-2026-${String(existingSeizures.length + i + 1).padStart(4, '0')}`,
-            travelerName: `${rec.data.firstName} ${rec.data.secondName || ''} ${rec.data.lastName || ''}`.trim(),
-            passportNumber: rec.data.idNumber || 'غير محدد',
+            travelerName,
+            passportNumber: idNum,
             nationality: rec.data.country || 'اليمن',
             seizurePort: rec.data.center || 'نقطة يسلح الأمنية',
             seizureDate: rec.data.receiveDate || today,
@@ -403,9 +405,14 @@ export function DocumentProcessorModal({
     // 3. التوجيه إلى اللاجئين (Refugees)
     if (targetDestination === 'refugees') {
       const existingRefugees = getRefugees();
-      const newRefugees: RefugeeRecord[] = selectedRecords.map((rec, i) => ({
+      const validRefugees = selectedRecords.filter(rec => {
+        const idNum = (rec.data.idNumber || '').trim();
+        const fullName = `${rec.data.firstName || ''} ${rec.data.secondName || ''} ${rec.data.lastName || ''}`.trim();
+        return Boolean(idNum && fullName && fullName !== 'غير محدد');
+      });
+      const newRefugees: RefugeeRecord[] = validRefugees.map((rec, i) => ({
         id: generateId(),
-        unhcrNumber: `UNHCR-YEM-${rec.data.idNumber || String(Math.floor(100000 + Math.random() * 900000))}`,
+        unhcrNumber: `UNHCR-YEM-${rec.data.idNumber}`,
         temporaryPermitNumber: `تصريح-لجوء-2026-${String(existingRefugees.length + i + 1).padStart(3, '0')}`,
         fullName: `${rec.data.firstName} ${rec.data.secondName || ''} ${rec.data.lastName || ''}`.trim(),
         nationality: rec.data.country || 'صومالي',
@@ -587,9 +594,9 @@ export function DocumentProcessorModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-4xl w-[95vw] h-[92dvh] max-h-[92dvh] flex flex-col p-0 overflow-hidden text-right font-sans" dir="rtl">
-        {/* Header */}
-        <DialogHeader className="p-3.5 sm:p-5 border-b bg-muted/20 shrink-0">
+      <DialogContent className="max-w-4xl w-[95vw] max-h-[92dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region text-right font-sans" dir="rtl">
+        {/* Header (scrolls with modal) */}
+        <DialogHeader className="p-3.5 sm:p-5 border-b bg-muted/20">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="p-2 sm:p-2.5 rounded-xl bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300 shrink-0">
@@ -611,7 +618,7 @@ export function DocumentProcessorModal({
         </DialogHeader>
 
         {/* Body Container */}
-        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden adaptive-scroll-region p-3.5 sm:p-5 space-y-5">
+        <div className="p-3.5 sm:p-5 space-y-5">
           {/* File Upload Zone */}
           {records.length === 0 ? (
             <div className="space-y-6">
@@ -1020,9 +1027,9 @@ export function DocumentProcessorModal({
           )}
         </div>
 
-        {/* Footer Actions — Pinned Always Visible */}
+        {/* Footer Actions — In-flow */}
         {records.length > 0 ? (
-          <div className="p-3 sm:p-4 border-t bg-muted/30 shrink-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 z-10">
+          <div className="p-3 sm:p-4 border-t bg-muted/30 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
             <div className="text-xs text-muted-foreground">
               تم تحديد <strong className="text-foreground font-mono">{selectedCount}</strong> من أصل {records.length} سجل للتطبيق في <strong className="text-primary">{getDepartmentLabel(targetDestination)}</strong>
             </div>
@@ -1066,7 +1073,7 @@ export function DocumentProcessorModal({
             </div>
           </div>
         ) : (
-          <div className="p-3 sm:p-4 border-t bg-muted/30 shrink-0 flex items-center justify-end gap-2 z-10">
+          <div className="p-3 sm:p-4 border-t bg-muted/30 flex items-center justify-end gap-2">
             <Button
               variant="outline"
               size="sm"

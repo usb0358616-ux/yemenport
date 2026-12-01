@@ -7,6 +7,7 @@ import {
   UndocumentedMigrant,
   RefugeeRecord,
   InternalMovementPermit,
+  OfficialCorrespondence,
   Report
 } from './types';
 import {
@@ -27,6 +28,11 @@ import {
   saveRefugees,
   getMovementPermits,
   saveMovementPermits,
+  getCorrespondence,
+  saveCorrespondence,
+  findOrCreateTravelAgency,
+  getMonitoredCompanies,
+  saveMonitoredCompanies,
   getReports,
   saveReports,
   addAuditLog,
@@ -34,6 +40,20 @@ import {
 } from './storage';
 import { kvGet } from './sovereignStorageBackend';
 import { formatParsedDate } from './localDocumentParser';
+import {
+  extractAndValidatePersonName,
+  isStrictValidPersonRecord,
+  isValidPassportOrDocNumber,
+  splitFullNameParts,
+  toWesternDigits
+} from './nameSanitizer';
+import type {
+  VisaDetailsMeta,
+  AgencyReceiptMeta,
+  MemoDataMeta,
+  HandoverDeclarationMeta,
+  PermitDetailsMeta
+} from './imageDocumentParser';
 
 export type UnifiedImportCategory =
   | 'traveler'
@@ -43,7 +63,8 @@ export type UnifiedImportCategory =
   | 'foreigner'
   | 'migrant'
   | 'refugee'
-  | 'permit';
+  | 'permit'
+  | 'correspondence';
 
 export const CATEGORY_LABELS: Record<UnifiedImportCategory, string> = {
   traveler: 'المسافرين وحركة المنافذ',
@@ -53,7 +74,8 @@ export const CATEGORY_LABELS: Record<UnifiedImportCategory, string> = {
   foreigner: 'الوافدون الأجانب والإقامات',
   migrant: 'المهاجرون غير الشرعيين',
   refugee: 'شؤون اللاجئين وتصاريح (UNHCR)',
-  permit: 'تصاريح التنقل الداخلي'
+  permit: 'تصاريح التنقل الداخلي',
+  correspondence: 'المكاتبات والطلبات وإقرارات التسليم'
 };
 
 export interface OpenUnifiedImportOptions {
@@ -69,9 +91,31 @@ export interface WatchlistHit {
   matchedReportTitle: string;
 }
 
+export interface DistributeExtraPayload {
+  mofaRequest?: MofaVisaRequest;
+  seizureMeta?: {
+    recordNumber?: string;
+    sendingUnit?: string;
+    seizurePort?: string;
+    seizureDate?: string;
+    driverName?: string;
+    driverPhone?: string;
+    carPlate?: string;
+    direction?: string;
+    reason?: string;
+    handoverStatusNote?: string;
+  };
+  visaDetails?: VisaDetailsMeta;
+  agencyReceipt?: AgencyReceiptMeta;
+  memoData?: MemoDataMeta;
+  handoverDeclaration?: HandoverDeclarationMeta;
+  permitDetails?: PermitDetailsMeta;
+}
+
 export interface DistributeResult {
   added: number;
   updated: number;
+  skippedInvalid?: number;
   watchlistHits: WatchlistHit[];
   moduleLabel: string;
   linkedAgenciesCount?: number;
@@ -82,17 +126,11 @@ export const UNIFIED_IMPORT_EVENT = 'open-unified-import';
 export const SOVEREIGN_DATA_UPDATED_EVENT = 'sovereign-data-updated';
 export type OpenUnifiedImportPayload = OpenUnifiedImportOptions;
 
-/**
- * Global trigger to open the unified multi-file import center from anywhere in the app.
- */
 export function openUnifiedImport(options: OpenUnifiedImportOptions = {}): void {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(new CustomEvent(UNIFIED_IMPORT_EVENT, { detail: options }));
 }
 
-/**
- * Notify all mounted pages/components to refresh state from localStorage.
- */
 export function notifySovereignDataUpdated(module?: string): void {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(new CustomEvent(SOVEREIGN_DATA_UPDATED_EVENT, { detail: { module } }));
@@ -128,6 +166,10 @@ export function mapDepartmentToUnifiedCategory(dep?: string): UnifiedImportCateg
     case 'permit':
     case 'تصاريح التنقل':
       return 'permit';
+    case 'correspondence':
+    case 'المكاتبات والطلبات':
+    case 'المكاتبات والبرقيات':
+      return 'correspondence';
     case 'reports':
     case 'report':
     case 'البلاغات':
@@ -139,46 +181,68 @@ export function mapDepartmentToUnifiedCategory(dep?: string): UnifiedImportCateg
 }
 
 export function extractFullNameFromRecord(rec: any): string {
-  if (rec.fullName && String(rec.fullName).trim()) return String(rec.fullName).trim();
-  const parts = [rec.firstName, rec.secondName, rec.thirdName, rec.fourthName, rec.lastName]
-    .map(p => (p ? String(p).trim() : ''))
-    .filter(Boolean);
-  if (parts.length > 0) return parts.join(' ');
-  if (rec.passportName && String(rec.passportName).trim()) return String(rec.passportName).trim();
-  return 'غير محدد';
+  const candidates = [
+    rec.fullName ? String(rec.fullName).trim() : '',
+    rec.travelerName ? String(rec.travelerName).trim() : '',
+    [rec.firstName, rec.secondName, rec.thirdName, rec.fourthName, rec.lastName]
+      .map(p => (p ? String(p).trim() : ''))
+      .filter(Boolean)
+      .join(' '),
+    rec.passportName ? String(rec.passportName).trim() : ''
+  ].filter(Boolean);
+
+  for (const raw of candidates) {
+    const validated = extractAndValidatePersonName(raw, { allowEnglish: true });
+    if (validated.isValid && validated.fullName) {
+      return validated.fullName;
+    }
+  }
+  return '';
 }
 
 function splitNameParts(fullName: string) {
-  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  if (!fullName) {
+    return {
+      firstName: '',
+      secondName: '',
+      thirdName: '',
+      fourthName: '',
+      lastName: ''
+    };
+  }
+  const parts = splitFullNameParts(fullName);
   return {
-    firstName: parts[0] || 'مسافر',
-    secondName: parts[1] || '',
-    thirdName: parts[2] || '',
-    fourthName: parts.length > 4 ? parts[3] : '',
-    lastName: parts.length > 1 ? parts[parts.length - 1] : ''
+    firstName: parts.firstName,
+    secondName: parts.secondName,
+    thirdName: parts.thirdName,
+    fourthName: parts.fourthName,
+    lastName: parts.lastName
   };
+}
+
+function syncAgencyWithPhone(agencyName?: string, phone?: string, centerOrGov?: string) {
+  if (!agencyName || !agencyName.trim()) return;
+  const linked = findOrCreateTravelAgency(agencyName, centerOrGov);
+  if (linked && phone && phone.trim()) {
+    const companies = getMonitoredCompanies();
+    const target = companies.find(c => c.id === linked.id);
+    if (target && !target.phone) {
+      target.phone = toWesternDigits(phone).trim();
+      target.updatedAt = new Date().toISOString();
+      saveMonitoredCompanies(companies);
+    }
+  }
 }
 
 /**
  * Distribute extracted records from any analyzed file into the appropriate sovereign module
- * using SmartMerge (anti-duplicate) rules and watchlist cross-matching.
+ * using strict Zero-Fake-Data validation, SmartMerge (anti-duplicate), and cross-linking.
  */
 export function distributeRecordsToModule(
   category: UnifiedImportCategory,
   records: any[],
   sourceName: string,
-  extra?: {
-    mofaRequest?: MofaVisaRequest;
-    seizureMeta?: {
-      recordNumber?: string;
-      seizurePort?: string;
-      seizureDate?: string;
-      driverName?: string;
-      carPlate?: string;
-      direction?: string;
-      reason?: string;
-    };
-  }
+  extra?: DistributeExtraPayload
 ): DistributeResult {
   const now = new Date().toISOString();
   const today = now.split('T')[0];
@@ -188,9 +252,9 @@ export function distributeRecordsToModule(
 
   let added = 0;
   let updated = 0;
+  let skippedInvalid = 0;
   const watchlistHits: WatchlistHit[] = [];
 
-  // Cross-check watchlist against active reports (pre-indexed ONCE for O(N) speed on 3000+ rows)
   const indexedReports = getReports().map(r => {
     const norm = normalizeArabic(`${r.title || ''} ${r.description || ''}`);
     return {
@@ -213,13 +277,173 @@ export function distributeRecordsToModule(
     });
     if (hit) {
       watchlistHits.push({
-        travelerName: name || 'غير محدد',
+        travelerName: name || idNum,
         idNumber: idNum || '-',
         matchedReportTitle: hit.title
       });
     }
   };
 
+  // 1. Official Correspondence, Handover Memos & Signed Declarations
+  if (category === 'correspondence') {
+    const existingCorr = getCorrespondence();
+    const memo = extra?.memoData;
+    const decl = extra?.handoverDeclaration;
+    const firstRec = records[0] || {};
+
+    let letterType: OfficialCorrespondence['letterType'] = 'مذكرة رسمية';
+    if (decl?.isSignedHandover || decl?.declarationText) {
+      letterType = 'إقرار استلام ومرفقات';
+    } else if (
+      memo?.letterType?.includes('تسليم') ||
+      memo?.requestedPassports?.length ||
+      /تسليم\s+جواز|إفراج/.test(`${memo?.subject || ''} ${memo?.summaryText || ''} ${firstRec.type || ''}`)
+    ) {
+      letterType = 'طلب تسليم جوازات';
+    }
+
+    const senderEntity =
+      memo?.senderEntity ||
+      firstRec.sendingAuthority ||
+      firstRec.agency ||
+      (decl?.recipientName ? `المستلم: ${decl.recipientName} (${decl.relationToOwner || 'قريب/مندوب'})` : '') ||
+      sourceName;
+
+    const recipientEntity =
+      memo?.recipientEntity ||
+      'الإدارة العامة للمنافذ والرقابة الحدودية / فرع استخبارات الشرطة';
+
+    const requestedPassports = memo?.requestedPassports || [];
+    const ownerListDesc = requestedPassports.length
+      ? requestedPassports.map(p => `${p.travelerName} (${p.passportNumber})`).join('، ')
+      : records
+          .filter(r => isStrictValidPersonRecord(r).isValid)
+          .map(r => `${extractFullNameFromRecord(r)} (${r.idNumber || r.passportNumber})`)
+          .join('، ');
+
+    const introParts: string[] = [];
+    if (memo?.summaryText) introParts.push(memo.summaryText);
+    if (decl?.declarationText) introParts.push(`نص الإقرار: "${decl.declarationText}"`);
+    if (decl?.ownerName || decl?.ownerPassportNumber) {
+      introParts.push(`صاحب الجواز: ${decl.ownerName || ''} (${decl.ownerPassportNumber || ''})`);
+    }
+    if (decl?.recipientName) {
+      introParts.push(
+        `المستلم الفعلي: ${decl.recipientName}${decl.recipientIdOrPassport ? ` — وثيقة: ${decl.recipientIdOrPassport}` : ''}${
+          decl.recipientPhone ? ` — هاتف: ${decl.recipientPhone}` : ''
+        }${decl.hasFingerprint ? ' (موثق بالبصمة والتوقيع)' : ''}`
+      );
+    }
+    if (ownerListDesc) introParts.push(`الجوازات المشمولة: ${ownerListDesc}`);
+    if (!introParts.length && firstRec.description) introParts.push(firstRec.description);
+
+    const corrRecord: OfficialCorrespondence = {
+      id: generateId(),
+      incomingOutgoingNumber: memo?.memoNumber || `و-${today.slice(0, 4)}-${String(existingCorr.length + 1).padStart(3, '0')}`,
+      letterType,
+      gregorianDate: memo?.memoDate || decl?.handoverDate || firstRec.reportDate || today,
+      hijriDate: '',
+      senderEntity,
+      recipientEntity,
+      referenceText: `وارد عبر مركز الاستيراد الموحد من ملف: ${sourceName}`,
+      subject:
+        memo?.subject ||
+        firstRec.subject ||
+        (decl?.isSignedHandover
+          ? `إقرار استلام جواز السفر (${decl.ownerName || decl.ownerPassportNumber || sourceName})`
+          : `طلب تسليم / مكاتبة رسمية (${senderEntity})`),
+      introClause: introParts.join(' | ') || `مكاتبة مستوردة من ${sourceName}`,
+      actionRequired: memo?.representativeName
+        ? `التسليم للمندوب/المفوض: ${memo.representativeName}${memo.representativeIdNumber ? ` (${memo.representativeIdNumber})` : ''}`
+        : decl?.isSignedHandover
+        ? 'تم التوثيق والأرشفة وتحديث حالة الجواز في وحدة المضبوطات إلى تم التسليم'
+        : 'للاطلاع والمطابقة مع سجل المضبوطات واتخاذ اللازم',
+      closingClause: 'وتقبلوا خالص التحية والتقدير،،،',
+      signatoryTitle: memo?.representativeName ? 'مفوض الجهة / المستلم' : 'ضابط المناوبة والأرشفة',
+      signatoryName: memo?.representativeName || decl?.recipientName || officerName,
+      isUrgent: Boolean(decl?.isSignedHandover || requestedPassports.length > 0),
+      status: decl?.isSignedHandover ? 'تم الرد' : 'معتمد ومرسل',
+      attachedDocuments: [sourceName],
+      structuredMeta: {
+        memoData: memo,
+        handoverDeclaration: decl,
+        linkedPersonsCount: records.length,
+      },
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    saveCorrespondence([corrRecord, ...existingCorr]);
+    added = 1;
+
+    // Sync Agency phone if memo came from a travel agency
+    if (memo?.senderEntity) {
+      syncAgencyWithPhone(memo.senderEntity, memo.agencyPhone);
+    }
+
+    // Cross-link with Seizures table
+    const seizures = getSeizures();
+    let seizuresChanged = false;
+
+    if (decl?.isSignedHandover) {
+      const targetPass = (decl.ownerPassportNumber || records[0]?.idNumber || '').trim().toLowerCase();
+      if (targetPass) {
+        for (const s of seizures) {
+          if (s.passportNumber.trim().toLowerCase() === targetPass) {
+            s.status = 'تم التسليم';
+            s.recipientName = decl.recipientName || s.recipientName;
+            s.recipientIdNumber = decl.recipientIdOrPassport || s.recipientIdNumber;
+            s.deliveredAt = decl.handoverDate || today;
+            s.referralNotes = `${s.referralNotes || ''}\n[إقرار تسليم موثق - ${today}]: استلم ${decl.recipientName || 'المستلم'} (${decl.relationToOwner || ''}) هاتف: ${decl.recipientPhone || '-'} — مصدر: ${sourceName}`.trim();
+            s.updatedAt = now;
+            seizuresChanged = true;
+            updated++;
+          }
+        }
+      }
+    }
+
+    if (requestedPassports.length > 0) {
+      for (const reqP of requestedPassports) {
+        const reqNo = reqP.passportNumber.trim().toLowerCase();
+        checkRowWatchlist(reqP.travelerName, reqP.passportNumber);
+        for (const s of seizures) {
+          if (s.passportNumber.trim().toLowerCase() === reqNo && s.status !== 'تم التسليم') {
+            s.status = 'جاهز للتسليم';
+            if (memo?.representativeName) s.recipientName = memo.representativeName;
+            if (memo?.representativeIdNumber) s.recipientIdNumber = memo.representativeIdNumber;
+            s.referralNotes = `${s.referralNotes || ''}\n[مذكرة طلب تسليم - ${today}]: من ${senderEntity} عبر ${memo?.representativeName || 'مندوب المكتب'}`.trim();
+            s.updatedAt = now;
+            seizuresChanged = true;
+            updated++;
+          }
+        }
+      }
+    }
+
+    if (seizuresChanged) {
+      saveSeizures(seizures);
+      notifySovereignDataUpdated('seizure');
+    }
+
+    addAuditLog(
+      'استيراد كشف',
+      'المكاتبات والبرقيات',
+      `قيد ${letterType} (${corrRecord.subject}) من ${sourceName}`,
+      corrRecord.id
+    );
+    notifySovereignDataUpdated('correspondence');
+    notifySovereignDataUpdated('companies');
+    return {
+      added,
+      updated,
+      skippedInvalid,
+      watchlistHits,
+      moduleLabel: CATEGORY_LABELS.correspondence
+    };
+  }
+
+  // 2. MOFA Visas & Flight/Freight Manifests
   if (category === 'visa') {
     if (extra?.mofaRequest) {
       const mofaReq: MofaVisaRequest = {
@@ -229,66 +453,92 @@ export function distributeRecordsToModule(
         updatedAt: now
       };
       addMofaRequest(mofaReq);
-      added = mofaReq.beneficiaries?.length || 1;
+      const paxCount = mofaReq.beneficiaries?.length || 0;
+      const cargoCount = mofaReq.flightDetails?.cargoItems?.length || 0;
+      added = paxCount > 0 ? paxCount : (cargoCount > 0 ? cargoCount : 1);
       mofaReq.beneficiaries?.forEach(b => checkRowWatchlist(b.fullName, b.passportNumber));
-      addAuditLog('استيراد كشف', 'تصاريح التنقل', `إيداع مذكرة خارجية (${mofaReq.memoNumber}) من ${sourceName}`, mofaReq.id);
+      addAuditLog(
+        'استيراد كشف',
+        'تصاريح التنقل',
+        `إيداع ${mofaReq.requestType} (${mofaReq.memoNumber}${cargoCount > 0 ? ` — ${cargoCount} طرد/شحنة` : ''}) من ${sourceName}`,
+        mofaReq.id
+      );
     } else {
-      const beneficiaries: MofaBeneficiary[] = records.map((r, idx) => {
-        const name = extractFullNameFromRecord(r);
-        const passNo = r.idNumber || r.passportNumber || `PASS-${Date.now().toString().slice(-4)}-${idx + 1}`;
-        checkRowWatchlist(name, passNo);
-        return {
+      const beneficiaries: MofaBeneficiary[] = [];
+      for (const r of records) {
+        const strict = isStrictValidPersonRecord(r);
+        if (!strict.isValid) {
+          skippedInvalid++;
+          continue;
+        }
+        checkRowWatchlist(strict.fullName, strict.idNumber);
+        beneficiaries.push({
           id: `ben-${generateId()}`,
-          fullName: name,
-          passportNumber: passNo,
+          fullName: strict.fullName,
+          passportNumber: strict.idNumber,
           passportType: 'عادي',
           nationality: r.nationality || r.country || 'أجنبي',
           profession: r.profession || r.visitReason || 'خبير / مستفيد',
           missionDuration: r.missionDuration || '03 أشهر',
           workLocation: r.workLocation || r.destination || 'الجمهورية اليمنية'
-        };
-      });
+        });
+      }
 
-      const firstRec = records[0] || {};
-      const mofaReq: MofaVisaRequest = {
-        id: generateId(),
-        memoNumber: firstRec.requestNumber || `مذكرة-${Date.now().toString().slice(-5)}`,
-        memoDate: firstRec.receiveDate || today,
-        organization: firstRec.agency || firstRec.organization || 'جهة معتمدة عبر الاستيراد الموحد',
-        organizationType: 'منظمة دولية (INGO)',
-        requestType: firstRec.visaType || 'طلب تأشيرة دخول',
-        beneficiaries,
-        mofaDirective: 'للاطلاع وعمل اللازم وفق النظام والقانون والترتيبات والموافقة الأمنية',
-        approvalStatus: 'معتمد رسمياً',
-        securityClearanceStatus: 'معتمد',
-        sourceFileName: sourceName,
-        attachedDocuments: [sourceName],
-        additionalInfo: `تم الاستيراد عبر المركز الموحد (${beneficiaries.length} مستفيد) من ${sourceName}`,
-        createdAt: now,
-        updatedAt: now
-      };
-      addMofaRequest(mofaReq);
-      added = beneficiaries.length;
-      addAuditLog('استيراد كشف', 'تصاريح التنقل', `استيراد مذكرة وتأشيرات (${added} مستفيد) من ${sourceName}`, mofaReq.id);
+      if (beneficiaries.length > 0) {
+        const firstRec = records[0] || {};
+        const mofaReq: MofaVisaRequest = {
+          id: generateId(),
+          memoNumber: firstRec.requestNumber || `مذكرة-${Date.now().toString().slice(-5)}`,
+          memoDate: firstRec.receiveDate || today,
+          organization: firstRec.agency || firstRec.organization || 'جهة معتمدة عبر الاستيراد الموحد',
+          organizationType: 'منظمة دولية (INGO)',
+          requestType: firstRec.visaType || 'طلب تأشيرة دخول',
+          beneficiaries,
+          mofaDirective: 'للاطلاع وعمل اللازم وفق النظام والقانون والترتيبات والموافقة الأمنية',
+          approvalStatus: 'معتمد رسمياً',
+          securityClearanceStatus: 'معتمد',
+          sourceFileName: sourceName,
+          attachedDocuments: [sourceName],
+          additionalInfo: `تم الاستيراد عبر المركز الموحد (${beneficiaries.length} مستفيد) من ${sourceName}`,
+          createdAt: now,
+          updatedAt: now
+        };
+        addMofaRequest(mofaReq);
+        added = beneficiaries.length;
+        addAuditLog('استيراد كشف', 'تصاريح التنقل', `استيراد مذكرة وتأشيرات (${added} مستفيد) من ${sourceName}`, mofaReq.id);
+      }
     }
 
     notifySovereignDataUpdated('visa');
-    return { added, updated, watchlistHits, moduleLabel: CATEGORY_LABELS.visa };
+    return { added, updated, skippedInvalid, watchlistHits, moduleLabel: CATEGORY_LABELS.visa };
   }
 
+  // 3. Seizures & Confiscated Passports (strictly rejects rows missing valid passport/name)
   if (category === 'seizure') {
     const existingSeizures = getSeizures();
+    const isAlreadyHandedOver = Boolean(
+      extra?.seizureMeta?.handoverStatusNote &&
+        /استلمت|تم\s+التسليم/.test(extra.seizureMeta.handoverStatusNote)
+    );
+
     records.forEach((rec, i) => {
-      const passportNo = String(rec.idNumber || rec.passportNumber || '').trim();
-      const travelerName = extractFullNameFromRecord(rec);
+      const strict = isStrictValidPersonRecord(rec);
+      if (!strict.isValid) {
+        skippedInvalid++;
+        return;
+      }
+      const passportNo = strict.idNumber;
+      const travelerName = strict.fullName;
       checkRowWatchlist(travelerName, passportNo);
 
-      const existing = passportNo
-        ? existingSeizures.find(s => s.passportNumber.trim().toLowerCase() === passportNo.toLowerCase())
-        : undefined;
+      const existing = existingSeizures.find(s => s.passportNumber.trim().toLowerCase() === passportNo.toLowerCase());
 
       if (existing) {
         existing.referralNotes = `${existing.referralNotes || ''}\n[تحديث الاستيراد الموحد - ${today}]: من ${sourceName}`;
+        if (isAlreadyHandedOver && existing.status !== 'تم التسليم') {
+          existing.status = 'تم التسليم';
+          existing.deliveredAt = extra?.seizureMeta?.seizureDate || today;
+        }
         existing.updatedAt = now;
         updated++;
       } else {
@@ -296,16 +546,26 @@ export function distributeRecordsToModule(
           id: generateId(),
           recordNumber: extra?.seizureMeta?.recordNumber || `محضر-${today.slice(0, 4)}-${String(existingSeizures.length + i + 1).padStart(4, '0')}`,
           travelerName,
-          passportNumber: passportNo || `SEIZ-${Date.now().toString().slice(-5)}`,
+          passportNumber: passportNo,
           nationality: rec.country || rec.nationality || 'اليمن',
           seizurePort: rec.center || extra?.seizureMeta?.seizurePort || 'نقطة يسلح الأمنية',
           seizureDate: rec.receiveDate || extra?.seizureMeta?.seizureDate || today,
           officerInCharge: rec.investigatingOfficer || officerName,
           reason: rec.vettingResult || extra?.seizureMeta?.reason || 'محضر ضبط جوازات سفر مخالفة',
-          status: 'جديد',
+          status: isAlreadyHandedOver ? 'تم التسليم' : 'جديد',
           referredTo: 'فرع استخبارات الشرطة',
           referralDate: today,
-          referralNotes: `تم الاستيراد والتحريز من ${sourceName}${rec.additionalInfo ? ' | ' + rec.additionalInfo : ''}`,
+          deliveredAt: isAlreadyHandedOver ? (extra?.seizureMeta?.seizureDate || today) : undefined,
+          referralNotes: [
+            `تم الاستيراد والتحريز من ${sourceName}`,
+            extra?.seizureMeta?.sendingUnit ? `الجهة المرسلة: ${extra.seizureMeta.sendingUnit}` : '',
+            extra?.seizureMeta?.driverName ? `السائق: ${extra.seizureMeta.driverName}` : '',
+            extra?.seizureMeta?.driverPhone ? `هاتف السائق: ${extra.seizureMeta.driverPhone}` : '',
+            extra?.seizureMeta?.handoverStatusNote || '',
+            rec.additionalInfo || ''
+          ]
+            .filter(Boolean)
+            .join(' | '),
           createdAt: now,
           updatedAt: now
         });
@@ -313,22 +573,28 @@ export function distributeRecordsToModule(
       }
     });
 
-    saveSeizures(existingSeizures);
-    addAuditLog('استيراد كشف', 'المضبوطات والجوازات', `استيراد وإيداع ${added} محضر ضبط جديد و ${updated} تحديث من ${sourceName}`);
-    notifySovereignDataUpdated('seizure');
-    return { added, updated, watchlistHits, moduleLabel: CATEGORY_LABELS.seizure };
+    if (added > 0 || updated > 0) {
+      saveSeizures(existingSeizures);
+      addAuditLog('استيراد كشف', 'المضبوطات والجوازات', `استيراد وإيداع ${added} محضر ضبط جديد و ${updated} تحديث من ${sourceName}`);
+      notifySovereignDataUpdated('seizure');
+    }
+    return { added, updated, skippedInvalid, watchlistHits, moduleLabel: CATEGORY_LABELS.seizure };
   }
 
+  // 4. Foreigners & Residents
   if (category === 'foreigner') {
     const existingForeigners = getForeigners();
     records.forEach((rec, i) => {
-      const passportNo = String(rec.idNumber || rec.passportNumber || '').trim();
-      const fullName = extractFullNameFromRecord(rec);
+      const strict = isStrictValidPersonRecord(rec);
+      if (!strict.isValid) {
+        skippedInvalid++;
+        return;
+      }
+      const passportNo = strict.idNumber;
+      const fullName = strict.fullName;
       checkRowWatchlist(fullName, passportNo);
 
-      const existing = passportNo
-        ? existingForeigners.find(f => f.passportNumber.trim().toUpperCase() === passportNo.toUpperCase())
-        : undefined;
+      const existing = existingForeigners.find(f => f.passportNumber.trim().toUpperCase() === passportNo.toUpperCase());
 
       if (existing) {
         if (!existing.employer && (rec.agency || rec.organization)) {
@@ -345,7 +611,7 @@ export function distributeRecordsToModule(
           id: generateId(),
           residenceNumber: `إقامة-${today.slice(0, 4)}-${String(existingForeigners.length + i + 1).padStart(4, '0')}`,
           fullName,
-          passportNumber: passportNo || `FR-${Date.now().toString().slice(-5)}`,
+          passportNumber: passportNo,
           nationality: rec.nationality || rec.country || 'أجنبي',
           employer: rec.agency || rec.organization || 'منشأة معتمدة',
           profession: rec.profession || rec.visitReason || 'مهني / مقيم',
@@ -363,22 +629,34 @@ export function distributeRecordsToModule(
       }
     });
 
-    saveForeigners(existingForeigners);
-    addAuditLog('استيراد كشف', 'الوافدون الأجانب', `استيراد ${added} وافد جديد و ${updated} تحديث من ${sourceName}`);
-    notifySovereignDataUpdated('foreigner');
-    return { added, updated, watchlistHits, moduleLabel: CATEGORY_LABELS.foreigner };
+    if (added > 0 || updated > 0) {
+      saveForeigners(existingForeigners);
+      addAuditLog('استيراد كشف', 'الوافدون الأجانب', `استيراد ${added} وافد جديد و ${updated} تحديث من ${sourceName}`);
+      notifySovereignDataUpdated('foreigner');
+    }
+    return { added, updated, skippedInvalid, watchlistHits, moduleLabel: CATEGORY_LABELS.foreigner };
   }
 
+  // 5. Undocumented Migrants
   if (category === 'migrant') {
     const existingMigrants = getMigrants();
-    const newMigrants: UndocumentedMigrant[] = records.map((rec, i) => {
-      const fullName = extractFullNameFromRecord(rec);
+    const newMigrants: UndocumentedMigrant[] = [];
+    records.forEach((rec, i) => {
+      const nameCheck = extractAndValidatePersonName(extractFullNameFromRecord(rec), {
+        allowEnglish: true,
+        requireTwoWords: true
+      });
+      if (!nameCheck.isValid) {
+        skippedInvalid++;
+        return;
+      }
       const docNo = String(rec.idNumber || '').trim();
-      checkRowWatchlist(fullName, docNo);
-      return {
+      const validDoc = isValidPassportOrDocNumber(docNo) ? docNo : '';
+      checkRowWatchlist(nameCheck.fullName, validDoc);
+      newMigrants.push({
         id: generateId(),
         fileNumber: `هجرة-${today.slice(0, 4)}-${String(existingMigrants.length + i + 1).padStart(4, '0')}`,
-        fullName,
+        fullName: nameCheck.fullName,
         nationality: rec.nationality || rec.country || 'إثيوبيا',
         countryOfOrigin: rec.country || rec.nationality || 'إثيوبيا',
         infiltrationPoint: rec.center || 'شريط الساحل التهامي',
@@ -393,26 +671,33 @@ export function distributeRecordsToModule(
         notes: `مستورد من ${sourceName}${rec.additionalInfo ? ' | ' + rec.additionalInfo : ''}`,
         createdAt: now,
         updatedAt: now
-      };
+      });
     });
-    saveMigrants([...newMigrants, ...existingMigrants]);
-    added = newMigrants.length;
-    addAuditLog('استيراد كشف', 'المهاجرون غير الشرعيين', `استيراد ${added} سجل مهاجر من ${sourceName}`);
-    notifySovereignDataUpdated('migrant');
-    return { added, updated, watchlistHits, moduleLabel: CATEGORY_LABELS.migrant };
+    if (newMigrants.length > 0) {
+      saveMigrants([...newMigrants, ...existingMigrants]);
+      added = newMigrants.length;
+      addAuditLog('استيراد كشف', 'المهاجرون غير الشرعيين', `استيراد ${added} سجل مهاجر من ${sourceName}`);
+      notifySovereignDataUpdated('migrant');
+    }
+    return { added, updated, skippedInvalid, watchlistHits, moduleLabel: CATEGORY_LABELS.migrant };
   }
 
+  // 6. Refugees
   if (category === 'refugee') {
     const existingRefugees = getRefugees();
-    const newRefugees: RefugeeRecord[] = records.map((rec, i) => {
-      const fullName = extractFullNameFromRecord(rec);
-      const docNo = String(rec.idNumber || '').trim();
-      checkRowWatchlist(fullName, docNo);
-      return {
+    const newRefugees: RefugeeRecord[] = [];
+    records.forEach((rec, i) => {
+      const strict = isStrictValidPersonRecord(rec);
+      if (!strict.isValid) {
+        skippedInvalid++;
+        return;
+      }
+      checkRowWatchlist(strict.fullName, strict.idNumber);
+      newRefugees.push({
         id: generateId(),
-        unhcrNumber: docNo ? `UNHCR-${docNo}` : `UNHCR-YEM-${String(Math.floor(100000 + Math.random() * 900000))}`,
+        unhcrNumber: strict.idNumber.startsWith('UNHCR') ? strict.idNumber : `UNHCR-${strict.idNumber}`,
         temporaryPermitNumber: `تصريح-لجوء-${today.slice(0, 4)}-${String(existingRefugees.length + i + 1).padStart(3, '0')}`,
-        fullName,
+        fullName: strict.fullName,
         nationality: rec.nationality || rec.country || 'الصومال',
         arrivalDate: rec.receiveDate || today,
         familyMembersCount: 1,
@@ -420,41 +705,61 @@ export function distributeRecordsToModule(
         vettingOfficer: rec.investigatingOfficer || officerName,
         permitStatus: 'ساري',
         permitExpiryDate: rec.expiryDate || new Date(Date.now() + 365 * 86400000).toISOString().split('T')[0],
-        qrVerificationCode: `REF:UNHCR:${docNo || 'YEM'}:${fullName}`,
+        qrVerificationCode: `REF:UNHCR:${strict.idNumber}:${strict.fullName}`,
         residentialAddress: rec.governorate || 'أمانة العاصمة - صنعاء',
         phone: rec.phone || '',
         createdAt: now,
         updatedAt: now
-      };
+      });
     });
-    saveRefugees([...newRefugees, ...existingRefugees]);
-    added = newRefugees.length;
-    addAuditLog('استيراد كشف', 'اللاجئون', `استيراد ${added} ملف لاجئ من ${sourceName}`);
-    notifySovereignDataUpdated('refugee');
-    return { added, updated, watchlistHits, moduleLabel: CATEGORY_LABELS.refugee };
+    if (newRefugees.length > 0) {
+      saveRefugees([...newRefugees, ...existingRefugees]);
+      added = newRefugees.length;
+      addAuditLog('استيراد كشف', 'اللاجئون', `استيراد ${added} ملف لاجئ من ${sourceName}`);
+      notifySovereignDataUpdated('refugee');
+    }
+    return { added, updated, skippedInvalid, watchlistHits, moduleLabel: CATEGORY_LABELS.refugee };
   }
 
+  // 7. Movement Permits
   if (category === 'permit') {
     const existingPermits = getMovementPermits();
     const first = records[0] || {};
-    const firstFullName = extractFullNameFromRecord(first);
-    const permitCode = `تصريح-موحد-${Date.now().toString().slice(-4)}`;
+    const pMeta = extra?.permitDetails;
+    const validPersons = records
+      .map(r => isStrictValidPersonRecord(r))
+      .filter(res => res.isValid);
+    const firstFullName = pMeta?.delegationHead || validPersons[0]?.fullName || extractFullNameFromRecord(first);
+    const permitCode = pMeta?.permitCode || `تصريح-موحد-${Date.now().toString().slice(-4)}`;
+    const passNo =
+      pMeta?.passportNumber ||
+      validPersons[0]?.idNumber ||
+      (isValidPassportOrDocNumber(first.idNumber) ? String(first.idNumber).trim() : '');
+
     const newPermit: InternalMovementPermit = {
       id: generateId(),
       permitCode,
-      delegationName: first.agency || first.organization || firstFullName || `وفد مستورد (${sourceName})`,
-      organizationType: 'منظمة دولية (INGO)',
-      authorizedRoute: first.destination || 'صنعاء -> ذمار -> إب -> تعز',
+      delegationName: pMeta?.delegationName || first.agency || first.organization || firstFullName || `وفد مستورد (${sourceName})`,
+      organizationType: (pMeta?.organizationType as any) || 'منظمة دولية (INGO)',
+      authorizedRoute: pMeta?.authorizedRoute || first.destination || 'صنعاء -> ذمار -> إب -> تعز',
       allowedCheckpoints: ['نقطة العلم', 'نقطة يسلح'],
       vehicleDetails: [{ plate: 'مهمة رسمية', model: 'سيارة بعثة', color: 'أبيض' }],
-      delegationHead: firstFullName,
-      passportNumber: first.idNumber || first.passportNumber || 'كشف مرفق',
-      passengersCount: records.length || 1,
+      delegationHead: firstFullName || pMeta?.delegationName || 'رئيس الوفد',
+      passportNumber: passNo,
+      passengersCount: pMeta?.passengersCount || validPersons.length || 1,
+      passengersList:
+        validPersons.length > 0
+          ? validPersons.map((vp, idx) => ({
+              fullName: vp.fullName,
+              passportNumber: vp.idNumber,
+              nationality: records[idx]?.country || 'أجنبي',
+            }))
+          : undefined,
       securityEscortNeeded: false,
-      validFrom: first.receiveDate || today,
-      validTo: first.expiryDate || new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0],
+      validFrom: pMeta?.validFrom || first.receiveDate || today,
+      validTo: pMeta?.validTo || first.expiryDate || new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0],
       accommodationPlace: 'مقر المنظمة الرسمي',
-      qrVerificationCode: `PERMIT:${permitCode}:${records.length}`,
+      qrVerificationCode: `PERMIT:${permitCode}:${pMeta?.passengersCount || validPersons.length || 1}`,
       approvalStatus: 'معتمد رسمياً',
       approvedBy: officerName,
       createdAt: now,
@@ -462,17 +767,18 @@ export function distributeRecordsToModule(
     };
     saveMovementPermits([newPermit, ...existingPermits]);
     added = 1;
-    records.forEach(r => checkRowWatchlist(extractFullNameFromRecord(r), r.idNumber || r.passportNumber || ''));
-    addAuditLog('استيراد كشف', 'تصاريح التنقل', `إصدار تصريح تنقل (${records.length} مرافقين) من ${sourceName}`, newPermit.id);
+    validPersons.forEach(vp => checkRowWatchlist(vp.fullName, vp.idNumber));
+    addAuditLog('استيراد كشف', 'تصاريح التنقل', `إصدار تصريح تنقل (${newPermit.passengersCount} مرافقين) من ${sourceName}`, newPermit.id);
     notifySovereignDataUpdated('permit');
-    return { added, updated, watchlistHits, moduleLabel: CATEGORY_LABELS.permit };
+    return { added, updated, skippedInvalid, watchlistHits, moduleLabel: CATEGORY_LABELS.permit };
   }
 
+  // 8. Reports & Summaries
   if (category === 'report') {
     const existingReports = getReports();
     const newReports: Report[] = records.map((rec, idx) => {
-      const fullName = extractFullNameFromRecord(rec);
-      const idNo = rec.idNumber || rec.passportNumber || 'غير محدد';
+      const fullName = extractFullNameFromRecord(rec) || rec.title || rec.sendingAuthority || sourceName;
+      const idNo = isValidPassportOrDocNumber(rec.idNumber || rec.passportNumber) ? (rec.idNumber || rec.passportNumber) : '';
       const fallbackTitle =
         rec.subject ||
         (rec.transportDetails?.batchName ? `تقرير إرسالية / ملخص: ${rec.transportDetails.batchName}` : '') ||
@@ -488,7 +794,7 @@ export function distributeRecordsToModule(
         title: rec.title || fallbackTitle,
         description:
           rec.description ||
-          `مستورد من ${sourceName} | الجهة/الاسم: ${fullName} | المرجع: ${idNo} | التفاصيل: ${rec.vettingResult || rec.additionalInfo || 'قيد المراجعة'}`,
+          `مستورد من ${sourceName} | الجهة/الاسم: ${fullName}${idNo ? ` | المرجع: ${idNo}` : ''} | التفاصيل: ${rec.vettingResult || rec.additionalInfo || 'قيد المراجعة'}`,
         type: rec.type || (rec.transportDetails ? 'كشف إرسالية وتسهيل مرور' : 'ضبط أمني'),
         status: rec.status === 'معتمد' ? 'معتمد' : 'جديد',
         transportDetails: rec.transportDetails,
@@ -502,23 +808,20 @@ export function distributeRecordsToModule(
     added = newReports.length;
     addAuditLog('استيراد كشف', 'المسافرين', `استيراد وإدراج ${added} تقرير / بلاغ من ${sourceName}`);
     notifySovereignDataUpdated('report');
-    return { added, updated, watchlistHits, moduleLabel: CATEGORY_LABELS.report };
+    return { added, updated, skippedInvalid, watchlistHits, moduleLabel: CATEGORY_LABELS.report };
   }
 
   // Default: 'traveler' (المسافرين وحركة المنافذ والتأشيرات ووكالات السفر)
-  const normalizedTravelers = records.map(row => {
+  const normalizedTravelers: any[] = [];
+  for (const row of records) {
     const normalizedRow: any = { ...row };
 
-    // تنظيف النصوص العربية من التطويل والمسافات الزائدة
     ['fullName', 'passportName', 'firstName', 'secondName', 'thirdName', 'fourthName', 'lastName', 'center', 'agency', 'visaType', 'status', 'returnReason', 'governorate', 'destination', 'visitReason'].forEach(k => {
       if (normalizedRow[k] !== undefined && normalizedRow[k] !== null) {
         normalizedRow[k] = cleanArabicText(String(normalizedRow[k]));
       }
     });
 
-    if (!normalizedRow.firstName && normalizedRow.fullName) {
-      Object.assign(normalizedRow, splitNameParts(String(normalizedRow.fullName)));
-    }
     if (!normalizedRow.country && normalizedRow.nationality) {
       normalizedRow.country = normalizedRow.nationality;
     }
@@ -527,6 +830,23 @@ export function distributeRecordsToModule(
     } else if (normalizedRow.idNumber) {
       normalizedRow.idNumber = String(normalizedRow.idNumber).trim().replace(/\.0$/, '');
     }
+
+    const strict = isStrictValidPersonRecord(normalizedRow);
+    if (!strict.isValid) {
+      skippedInvalid++;
+      continue;
+    }
+
+    normalizedRow.fullName = strict.fullName;
+    normalizedRow.idNumber = strict.idNumber;
+    if (!normalizedRow.firstName) {
+      normalizedRow.firstName = strict.firstName;
+      normalizedRow.secondName = normalizedRow.secondName || strict.secondName;
+      normalizedRow.thirdName = normalizedRow.thirdName || strict.thirdName;
+      normalizedRow.fourthName = normalizedRow.fourthName || strict.fourthName;
+      normalizedRow.lastName = normalizedRow.lastName || strict.lastName;
+    }
+
     if (!normalizedRow.agency && normalizedRow.organization) {
       normalizedRow.agency = cleanArabicText(String(normalizedRow.organization));
     }
@@ -551,11 +871,13 @@ export function distributeRecordsToModule(
       normalizedRow.visitReason = normalizedRow.visaType;
     }
 
-    const fullName = extractFullNameFromRecord(normalizedRow);
-    checkRowWatchlist(fullName, normalizedRow.idNumber || '');
+    checkRowWatchlist(strict.fullName, strict.idNumber);
+    normalizedTravelers.push(normalizedRow);
+  }
 
-    return normalizedRow;
-  });
+  if (extra?.agencyReceipt?.agencyName) {
+    syncAgencyWithPhone(extra.agencyReceipt.agencyName, extra.agencyReceipt.agencyPhone);
+  }
 
   const batchResult = smartBatchUpsertTravelers(normalizedTravelers, `استيراد موحد: ${sourceName}`);
   added = batchResult.added;
@@ -566,18 +888,21 @@ export function distributeRecordsToModule(
       ? ` — وربط ${batchResult.linkedAgenciesCount} وكالة سفر`
       : '';
 
-  addAuditLog(
-    'استيراد كشف',
-    'المسافرين',
-    `استيراد ودمج ذكي من المركز الموحد: ${sourceName} (${added} جديد، ${updated} تحديث${agencyNote})`
-  );
-  notifySovereignDataUpdated('traveler');
-  if (batchResult.createdAgencies.length > 0 || batchResult.linkedAgenciesCount > 0) {
-    notifySovereignDataUpdated('companies');
+  if (added > 0 || updated > 0) {
+    addAuditLog(
+      'استيراد كشف',
+      'المسافرين',
+      `استيراد ودمج ذكي من المركز الموحد: ${sourceName} (${added} جديد، ${updated} تحديث${agencyNote})`
+    );
+    notifySovereignDataUpdated('traveler');
+    if (batchResult.createdAgencies.length > 0 || batchResult.linkedAgenciesCount > 0) {
+      notifySovereignDataUpdated('companies');
+    }
   }
   return {
     added,
     updated,
+    skippedInvalid,
     watchlistHits,
     moduleLabel: CATEGORY_LABELS.traveler,
     linkedAgenciesCount: batchResult.linkedAgenciesCount,
@@ -586,23 +911,13 @@ export function distributeRecordsToModule(
 }
 
 /**
- * نسخة غير متزامنة ومقسمة (Chunked) من distributeRecordsToModule لمعالجة كشوفات 3000+ سجل بسلاسة دون تهنيج المتصفح
+ * نسخة غير متزامنة ومقسمة (Chunked) من distributeRecordsToModule لمعالجة كشوفات 3000+ سجل بسلاسة
  */
 export async function distributeRecordsToModuleAsync(
   category: UnifiedImportCategory,
   records: any[],
   sourceName: string,
-  extra?: {
-    mofaRequest?: MofaVisaRequest;
-    seizureMeta?: {
-      recordNumber?: string;
-      seizurePort?: string;
-      seizureDate?: string;
-      driverName?: string;
-      carPlate?: string;
-      direction?: string;
-      reason?: string;
-    };
+  extra?: DistributeExtraPayload & {
     onProgress?: (percent: number) => void;
   }
 ): Promise<DistributeResult> {
@@ -637,7 +952,7 @@ export async function distributeRecordsToModuleAsync(
     });
     if (hit) {
       watchlistHits.push({
-        travelerName: name || 'غير محدد',
+        travelerName: name || idNum,
         idNumber: idNum || '-',
         matchedReportTitle: hit.title
       });
@@ -663,6 +978,7 @@ export async function distributeRecordsToModuleAsync(
   ];
 
   const normalizedTravelers: any[] = [];
+  let skippedInvalid = 0;
   const CHUNK_SIZE = 350;
   const total = records.length;
 
@@ -676,9 +992,6 @@ export async function distributeRecordsToModuleAsync(
       }
     }
 
-    if (!normalizedRow.firstName && normalizedRow.fullName) {
-      Object.assign(normalizedRow, splitNameParts(String(normalizedRow.fullName)));
-    }
     if (!normalizedRow.country && normalizedRow.nationality) {
       normalizedRow.country = normalizedRow.nationality;
     }
@@ -687,6 +1000,27 @@ export async function distributeRecordsToModuleAsync(
     } else if (normalizedRow.idNumber) {
       normalizedRow.idNumber = String(normalizedRow.idNumber).trim().replace(/\.0$/, '');
     }
+
+    const strict = isStrictValidPersonRecord(normalizedRow);
+    if (!strict.isValid) {
+      skippedInvalid++;
+      if (i > 0 && i % CHUNK_SIZE === 0) {
+        extra?.onProgress?.(Math.round((i / total) * 45));
+        await new Promise<void>(r => setTimeout(r, 0));
+      }
+      continue;
+    }
+
+    normalizedRow.fullName = strict.fullName;
+    normalizedRow.idNumber = strict.idNumber;
+    if (!normalizedRow.firstName) {
+      normalizedRow.firstName = strict.firstName;
+      normalizedRow.secondName = normalizedRow.secondName || strict.secondName;
+      normalizedRow.thirdName = normalizedRow.thirdName || strict.thirdName;
+      normalizedRow.fourthName = normalizedRow.fourthName || strict.fourthName;
+      normalizedRow.lastName = normalizedRow.lastName || strict.lastName;
+    }
+
     if (!normalizedRow.agency && normalizedRow.organization) {
       normalizedRow.agency = cleanArabicText(String(normalizedRow.organization));
     }
@@ -711,14 +1045,17 @@ export async function distributeRecordsToModuleAsync(
       normalizedRow.visitReason = normalizedRow.visaType;
     }
 
-    const fullName = extractFullNameFromRecord(normalizedRow);
-    checkRowWatchlist(fullName, normalizedRow.idNumber || '');
+    checkRowWatchlist(strict.fullName, strict.idNumber);
     normalizedTravelers.push(normalizedRow);
 
     if (i > 0 && i % CHUNK_SIZE === 0) {
       extra?.onProgress?.(Math.round((i / total) * 45));
       await new Promise<void>(r => setTimeout(r, 0));
     }
+  }
+
+  if (extra?.agencyReceipt?.agencyName) {
+    syncAgencyWithPhone(extra.agencyReceipt.agencyName, extra.agencyReceipt.agencyPhone);
   }
 
   const batchResult = await smartBatchUpsertTravelersAsync(
@@ -730,23 +1067,27 @@ export async function distributeRecordsToModuleAsync(
   const agencyNote =
     batchResult.linkedAgenciesCount > 0 ? ` — وربط ${batchResult.linkedAgenciesCount} وكالة سفر` : '';
 
-  addAuditLog(
-    'استيراد كشف',
-    'المسافرين',
-    `استيراد ودمج ذكي من المركز الموحد: ${sourceName} (${batchResult.added} جديد، ${batchResult.updated} تحديث${agencyNote})`
-  );
-  notifySovereignDataUpdated('traveler');
-  if (batchResult.createdAgencies.length > 0 || batchResult.linkedAgenciesCount > 0) {
-    notifySovereignDataUpdated('companies');
+  if (batchResult.added > 0 || batchResult.updated > 0) {
+    addAuditLog(
+      'استيراد كشف',
+      'المسافرين',
+      `استيراد ودمج ذكي من المركز الموحد: ${sourceName} (${batchResult.added} جديد، ${batchResult.updated} تحديث${agencyNote})`
+    );
+    notifySovereignDataUpdated('traveler');
+    if (batchResult.createdAgencies.length > 0 || batchResult.linkedAgenciesCount > 0) {
+      notifySovereignDataUpdated('companies');
+    }
   }
 
   return {
     added: batchResult.added,
     updated: batchResult.updated,
+    skippedInvalid,
     watchlistHits,
     moduleLabel: CATEGORY_LABELS.traveler,
     linkedAgenciesCount: batchResult.linkedAgenciesCount,
     createdAgencies: batchResult.createdAgencies
   };
 }
+
 

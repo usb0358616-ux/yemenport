@@ -67,7 +67,8 @@ import {
   formatBytesArabic,
   SovereignStorageStats
 } from '@/lib/sovereignStorageBackend';
-import { HardDrive } from 'lucide-react';
+import { HardDrive, Cloud, CloudOff, UploadCloud } from 'lucide-react';
+import { useFirebaseSync } from '@/components/FirebaseProvider';
 
 type SettingsTab = 'general' | 'officers' | 'users' | 'audit' | 'security';
 
@@ -142,6 +143,24 @@ const Settings = () => {
 
   const [storageStats, setStorageStats] = useState<SovereignStorageStats | null>(null);
   const [isOptimizingStorage, setIsOptimizingStorage] = useState(false);
+
+  const {
+    firebaseUser,
+    connectionStatus,
+    syncState,
+    syncProgress,
+    lastSyncAt,
+    lastSyncStats,
+    lastError,
+    autoSync,
+    uploadBatches,
+    projectId,
+    databaseId,
+    setAutoSync,
+    signInWithGoogle,
+    signOutFirebase,
+    syncNow,
+  } = useFirebaseSync();
 
   const refreshSecurityState = () => {
     setOfficers(getPortOfficers());
@@ -711,7 +730,7 @@ const Settings = () => {
             <CardContent className="p-0">
               <div className="adaptive-table-container">
                 <Table>
-                  <TableHeader className="bg-slate-100/95 sticky top-0 z-10">
+                  <TableHeader className="bg-slate-100 border-b">
                     <TableRow>
                       <TableHead className="text-right font-bold text-slate-800">الرتبة والاسم الكامل</TableHead>
                       <TableHead className="text-right font-bold text-slate-800">المنفذ / الإدارة</TableHead>
@@ -820,7 +839,7 @@ const Settings = () => {
               )}
               <div className="adaptive-table-container">
                 <Table>
-                  <TableHeader className="bg-slate-100/95 sticky top-0 z-10">
+                  <TableHeader className="bg-slate-100 border-b">
                     <TableRow>
                       <TableHead className="text-right font-bold text-slate-800">الاسم الكامل</TableHead>
                       <TableHead className="text-right font-bold text-slate-800">اسم المستخدم</TableHead>
@@ -1042,7 +1061,7 @@ const Settings = () => {
             <CardContent className="p-0">
               <div className="adaptive-table-container max-h-[60vh]">
                 <Table>
-                  <TableHeader className="bg-slate-100/95 sticky top-0 z-10">
+                  <TableHeader className="bg-slate-100 border-b">
                     <TableRow>
                       <TableHead className="text-right font-bold text-slate-800">التوقيت</TableHead>
                       <TableHead className="text-right font-bold text-slate-800">المستخدم والدور</TableHead>
@@ -1172,6 +1191,185 @@ const Settings = () => {
             </CardContent>
           </Card>
 
+          {/* Firebase Cloud Sync & Expanded Upload Pipeline */}
+          <Card className="rounded-2xl border-slate-200 md:col-span-2">
+            <CardHeader className="bg-gradient-to-l from-indigo-50/90 to-slate-50 border-b">
+              <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-3">
+                <div className="flex items-center gap-3">
+                  {firebaseUser ? (
+                    <Cloud className="h-5 w-5 text-indigo-600" />
+                  ) : (
+                    <CloudOff className="h-5 w-5 text-slate-500" />
+                  )}
+                  <div>
+                    <CardTitle className="text-base">المزامنة السحابية مع Firebase وتوسيع سعة الرفع</CardTitle>
+                    <CardDescription>
+                      مزامنة فورية ومجزأة لكافة الوحدات الـ 14 مع قاعدة Firestore وتقسيم حزم الرفع الكبيرة حتى 150 ميجابايت
+                    </CardDescription>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {!firebaseUser ? (
+                    <Button
+                      size="sm"
+                      onClick={() => void signInWithGoogle()}
+                      className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold gap-1.5 whitespace-nowrap"
+                    >
+                      <Cloud className="h-4 w-4" />
+                      ربط حساب Google وتفعيل المزامنة
+                    </Button>
+                  ) : (
+                    <>
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          void syncNow().then(res => {
+                            if (res) {
+                              toast({
+                                title: 'اكتملت المزامنة السحابية مع Firebase',
+                                description: `تم رفع ${res.totalPushed} سجل وجلب ${res.totalPulled} تحديث عبر ${res.modules.length} وحدة.`
+                              });
+                            }
+                          });
+                        }}
+                        disabled={syncState === 'syncing'}
+                        className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold gap-1.5 whitespace-nowrap"
+                      >
+                        <RefreshCw className={`h-4 w-4 ${syncState === 'syncing' ? 'animate-spin' : ''}`} />
+                        {syncState === 'syncing' ? 'جاري المزامنة...' : 'مزامنة كاملة الآن'}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void signOutFirebase()}
+                        className="text-slate-700 whitespace-nowrap"
+                      >
+                        فصل الحساب
+                      </Button>
+                    </>
+                  )}
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent className="p-5 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+                <div className="p-3.5 rounded-xl border bg-slate-50">
+                  <p className="text-slate-500">حالة الاتصال السحابي</p>
+                  <p className={`font-bold mt-1 ${firebaseUser && connectionStatus === 'connected' ? 'text-emerald-700' : 'text-amber-700'}`}>
+                    {firebaseUser
+                      ? syncState === 'syncing'
+                        ? 'جاري المزامنة النشطة...'
+                        : syncState === 'offline'
+                          ? 'غير متصل بالإنترنت (محفوظ محلياً)'
+                          : 'متصل ومفعّل'
+                      : 'بانتظار ربط حساب Google'}
+                  </p>
+                  <p className="text-[11px] font-mono text-slate-500 truncate mt-0.5">{firebaseUser?.email || 'وضع محلي فقط'}</p>
+                </div>
+
+                <div className="p-3.5 rounded-xl border bg-slate-50">
+                  <p className="text-slate-500">معرف المشروع وقاعدة البيانات</p>
+                  <p className="font-mono text-[11px] font-bold text-slate-900 mt-1 truncate">{projectId}</p>
+                  <p className="font-mono text-[10px] text-slate-500 truncate mt-0.5">{databaseId}</p>
+                </div>
+
+                <div className="p-3.5 rounded-xl border bg-slate-50">
+                  <p className="text-slate-500">حدود الرفع الموسّعة</p>
+                  <p className="font-bold text-indigo-800 mt-1">150 ميجابايت / الدفعة</p>
+                  <p className="text-[11px] text-slate-600 mt-0.5">تقسيم آلي (320 سجل/دفعة · 620 ك.ب/شريحة)</p>
+                </div>
+
+                <div className="p-3.5 rounded-xl border bg-slate-50 flex flex-col justify-between">
+                  <div>
+                    <p className="text-slate-500">المزامنة التلقائية الفورية</p>
+                    <p className="font-mono tabular-nums text-[11px] text-slate-700 mt-1">
+                      {lastSyncAt ? `آخر مزامنة: ${new Date(lastSyncAt).toLocaleTimeString('ar-YE')}` : 'لم تزامن بعد'}
+                    </p>
+                  </div>
+                  <label className="flex items-center gap-2 mt-2 cursor-pointer font-bold text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={autoSync}
+                      onChange={e => setAutoSync(e.target.checked)}
+                      className="rounded border-slate-300 h-4 w-4 text-indigo-600"
+                    />
+                    <span>تفعيل المزامنة التلقائية</span>
+                  </label>
+                </div>
+              </div>
+
+              {syncProgress && (
+                <div className="p-3 rounded-xl border border-indigo-200 bg-indigo-50/70 space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between font-bold text-indigo-900">
+                    <span>{syncProgress.module}</span>
+                    <span className="font-mono tabular-nums">{syncProgress.percent}%</span>
+                  </div>
+                  <div className="w-full h-2 bg-indigo-200/70 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-indigo-600 transition-all duration-300"
+                      style={{ width: `${syncProgress.percent}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {lastError && (
+                <div className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-800 font-medium break-all">
+                  <strong>ملاحظة المزامنة:</strong> {lastError}
+                </div>
+              )}
+
+              {lastSyncStats && lastSyncStats.modules.length > 0 && (
+                <div className="border rounded-xl overflow-hidden">
+                  <Table>
+                    <TableHeader className="bg-slate-100/80">
+                      <TableRow>
+                        <TableHead className="text-right font-bold text-xs">الوحدة المتزامنة</TableHead>
+                        <TableHead className="text-center font-bold text-xs">محلي (IndexedDB)</TableHead>
+                        <TableHead className="text-center font-bold text-xs">سحابي (Firestore)</TableHead>
+                        <TableHead className="text-left font-bold text-xs">آخر دفعة (رفع / جلب)</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {lastSyncStats.modules.map(m => (
+                        <TableRow key={m.collectionName}>
+                          <TableCell className="text-xs font-semibold text-slate-800">{m.label}</TableCell>
+                          <TableCell className="text-center font-mono tabular-nums text-xs">{m.localCount.toLocaleString('en-US')}</TableCell>
+                          <TableCell className="text-center font-mono tabular-nums text-xs text-indigo-700 font-bold">{m.cloudCount.toLocaleString('en-US')}</TableCell>
+                          <TableCell className="text-left font-mono tabular-nums text-xs text-slate-600">
+                            +{m.pushedCount} / ↓{m.pulledCount}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+
+              {uploadBatches.length > 0 && (
+                <div className="p-3.5 rounded-xl border bg-slate-50 space-y-2">
+                  <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                    <UploadCloud className="h-4 w-4 text-indigo-600" />
+                    <span>سجل حزم الرفع السحابي المجزأة ({uploadBatches.length})</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {uploadBatches.slice(0, 6).map(b => (
+                      <div key={b.id} className="p-2.5 bg-white rounded-lg border text-[11px] flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-bold text-slate-900 truncate">{b.fileName}</p>
+                          <p className="text-slate-500 font-mono tabular-nums">
+                            {formatBytesArabic(b.totalBytes)} · {b.totalChunks} شريحة · {b.recordsCount} سجل
+                          </p>
+                        </div>
+                        <Badge className="bg-emerald-600 text-white shrink-0">مكتمل</Badge>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
           {/* Sovereign High-Capacity IndexedDB Storage Diagnostics & Optimization */}
           <Card className="rounded-2xl border-slate-200 md:col-span-2">
             <CardHeader className="bg-slate-50/70 border-b">
@@ -1263,15 +1461,15 @@ const Settings = () => {
 
       {/* Dialog: Add / Edit Officer */}
       <Dialog open={officerDialogOpen} onOpenChange={setOfficerDialogOpen}>
-        <DialogContent className="max-w-lg w-[95vw] max-h-[92dvh] p-0 flex flex-col overflow-hidden text-right" dir="rtl">
-          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 shrink-0 pl-10">
+        <DialogContent className="max-w-lg w-[95vw] max-h-[92dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region text-right" dir="rtl">
+          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 pl-10">
             <DialogTitle>{editingOfficer ? 'تعديل بيانات الضابط / المسؤول' : 'إدراج ضابط منفذ جديد'}</DialogTitle>
             <DialogDescription>
               أدخل بيانات الضابط الحقيقية لحفظها في سجل المنافذ واستخدامها في التقارير ومحاضر الضبط.
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden adaptive-scroll-region p-4 sm:p-5 space-y-3.5 text-xs">
+          <div className="p-4 sm:p-5 space-y-3.5 text-xs">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <div className="sm:col-span-1">
                 <label className="text-slate-700 font-bold block mb-1">الرتبة:</label>
@@ -1383,7 +1581,7 @@ const Settings = () => {
             </div>
           </div>
 
-          <div className="shrink-0 p-3.5 sm:p-4 border-t bg-slate-50/95 flex flex-col-reverse sm:flex-row justify-end gap-2">
+          <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex flex-col-reverse sm:flex-row justify-end gap-2">
             <Button variant="outline" onClick={() => setOfficerDialogOpen(false)} className="w-full sm:w-auto">إلغاء</Button>
             <Button onClick={handleSaveOfficer} className="bg-primary hover:bg-primary/90 text-white font-bold w-full sm:w-auto">
               حفظ بيانات الضابط
@@ -1394,15 +1592,15 @@ const Settings = () => {
 
       {/* Dialog: Add / Edit Managed RBAC User */}
       <Dialog open={userDialogOpen} onOpenChange={setUserDialogOpen}>
-        <DialogContent className="max-w-lg w-[95vw] max-h-[92dvh] p-0 flex flex-col overflow-hidden text-right" dir="rtl">
-          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 shrink-0 pl-10">
+        <DialogContent className="max-w-lg w-[95vw] max-h-[92dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region text-right" dir="rtl">
+          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 pl-10">
             <DialogTitle>{editingManagedUser ? 'تعديل حساب المستخدم والصلاحيات' : 'إنشاء حساب مستخدم جديد'}</DialogTitle>
             <DialogDescription>
               حدد الدور الوظيفي والمنفذ المخصص للمستخدم لضبط صلاحيات الوصول والتدقيق.
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-3.5 text-xs">
+          <div className="p-4 sm:p-5 space-y-3.5 text-xs">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="text-slate-700 font-bold block mb-1">الاسم الكامل *</label>
@@ -1488,7 +1686,7 @@ const Settings = () => {
             </div>
           </div>
 
-          <div className="shrink-0 p-3.5 sm:p-4 border-t bg-slate-50/95 flex flex-col-reverse sm:flex-row justify-end gap-2">
+          <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex flex-col-reverse sm:flex-row justify-end gap-2">
             <Button variant="outline" onClick={() => setUserDialogOpen(false)}>إلغاء</Button>
             <Button onClick={handleSaveUser} className="bg-primary text-white font-bold">حفظ الحساب</Button>
           </div>

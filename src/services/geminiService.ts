@@ -271,3 +271,122 @@ export async function queryMapsGroundingWithGemini(
     };
   }
 }
+
+export interface BrainChatRequest {
+  message: string;
+  history?: { role: 'user' | 'assistant'; text: string }[];
+  attachmentText?: string;
+  attachmentFileName?: string;
+  attachmentImageBase64?: string;
+  attachmentMimeType?: string;
+  attachmentRecords?: Record<string, any>[];
+  attachmentColumns?: string[];
+  brainContext?: string;
+}
+
+export interface BrainChatResponse {
+  success: boolean;
+  mode: 'gemini' | 'local';
+  replyAr: string;
+  translatedText?: string;
+  suggestedCategory?: string;
+  suggestedModuleLabel?: string;
+  suggestedModuleReason?: string;
+  extractedRecords?: Record<string, any>[];
+  learnedRuleProposal?: {
+    instructionText: string;
+    keywords: string[];
+    targetCategory: string;
+    ruleType: 'routing' | 'extraction' | 'validation' | 'translation' | 'handwriting';
+  };
+  learnedFactProposal?: {
+    topic: string;
+    content: string;
+    sourceTerm?: string;
+    translatedTerm?: string;
+    tags?: string[];
+  };
+}
+
+export async function chatWithEvolvingBrain(req: BrainChatRequest): Promise<BrainChatResponse> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.onLine) {
+      const res = await fetchWithRetry('/api/gemini/brain-chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: req.message,
+          history: req.history,
+          attachmentText: req.attachmentText,
+          attachmentFileName: req.attachmentFileName,
+          attachmentImageBase64: req.attachmentImageBase64,
+          attachmentMimeType: req.attachmentMimeType,
+          brainContext: req.brainContext,
+        }),
+      });
+
+      if (res.ok) {
+        const json = await res.json().catch(() => ({}));
+        if (json.success && json.data?.replyAr) {
+          const d = json.data;
+          return {
+            success: true,
+            mode: 'gemini',
+            replyAr: String(d.replyAr),
+            translatedText: d.translatedText ? String(d.translatedText) : undefined,
+            suggestedCategory: d.suggestedCategory ? String(d.suggestedCategory) : undefined,
+            suggestedModuleLabel: d.suggestedModuleLabel ? String(d.suggestedModuleLabel) : undefined,
+            suggestedModuleReason: d.suggestedModuleReason ? String(d.suggestedModuleReason) : undefined,
+            extractedRecords: Array.isArray(d.extractedRecords) ? d.extractedRecords : undefined,
+            learnedRuleProposal:
+              d.learnedRuleProposal && d.learnedRuleProposal.instructionText
+                ? {
+                    instructionText: String(d.learnedRuleProposal.instructionText),
+                    keywords: Array.isArray(d.learnedRuleProposal.keywords)
+                      ? d.learnedRuleProposal.keywords.map(String)
+                      : [],
+                    targetCategory: String(d.learnedRuleProposal.targetCategory || 'traveler'),
+                    ruleType: (d.learnedRuleProposal.ruleType || 'routing') as any,
+                  }
+                : undefined,
+            learnedFactProposal:
+              d.learnedFactProposal && (d.learnedFactProposal.topic || d.learnedFactProposal.content)
+                ? {
+                    topic: String(d.learnedFactProposal.topic || 'معلومة مستخلصة'),
+                    content: String(d.learnedFactProposal.content || ''),
+                    sourceTerm: d.learnedFactProposal.sourceTerm ? String(d.learnedFactProposal.sourceTerm) : undefined,
+                    translatedTerm: d.learnedFactProposal.translatedTerm ? String(d.learnedFactProposal.translatedTerm) : undefined,
+                    tags: Array.isArray(d.learnedFactProposal.tags) ? d.learnedFactProposal.tags.map(String) : ['سحابي'],
+                  }
+                : undefined,
+          };
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('Brain chat cloud fallback to local engine:', err);
+  }
+
+  // Fallback seamlessly to local sovereign brain
+  const { brain } = await import('../lib/LearningBrainService');
+  const localReply = brain.answerUserMessageLocally(req.message, {
+    fileName: req.attachmentFileName,
+    textContent: req.attachmentText,
+    records: req.attachmentRecords,
+    columns: req.attachmentColumns,
+  });
+
+  return {
+    success: true,
+    mode: 'local',
+    replyAr: localReply.text,
+    translatedText: localReply.translatedText,
+    suggestedCategory: localReply.suggestedCategory,
+    suggestedModuleLabel: localReply.suggestedModuleLabel,
+    suggestedModuleReason: localReply.suggestedModuleReason,
+    extractedRecords: localReply.extractedRecords,
+    learnedRuleProposal: localReply.learnedRuleProposal,
+    learnedFactProposal: localReply.learnedFactProposal,
+  };
+}
+

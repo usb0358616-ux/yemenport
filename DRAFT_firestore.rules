@@ -1,0 +1,624 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Master Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Global Hardened Primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isBootstrapAdmin() {
+      return isVerified() && request.auth.token.email == 'saddamm2006@gmail.com';
+    }
+
+    // Trusted DB lookup (used ONLY in get / create / update / delete — NEVER inside allow list)
+    function isAdmin() {
+      return isBootstrapAdmin() ||
+        (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isOwner(uid) {
+      return isVerified() && request.auth.uid == uid;
+    }
+
+    function isOptionalBoundedString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidStringList(data, key, maxItems, maxItemLen) {
+      return !(key in data) || (
+        data[key] is list &&
+        data[key].size() <= maxItems &&
+        (data[key].size() == 0 || (data[key][0] is string && data[key][0].size() <= maxItemLen))
+      );
+    }
+
+    // 3. Entity Validation Blueprints (anti-update-gap & zero shadow fields)
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'role', 'portOrDepartment', 'status', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 160
+        && data.role in ['admin', 'supervisor', 'officer', 'data_entry']
+        && data.status in ['active', 'suspended']
+        && isOptionalBoundedString(data, 'portOrDepartment', 200)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidUserPrivateContact(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'phone', 'militaryNumber', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && isOptionalBoundedString(data, 'phone', 40)
+        && isOptionalBoundedString(data, 'militaryNumber', 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidAdminMarker(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidTraveler(data, travelerId) {
+      return data.keys().hasAll(['id', 'ownerId', 'fullName', 'idNumber', 'travelAllowed', 'recordUpdatedAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'fullName', 'firstName', 'secondName', 'thirdName', 'fourthName', 'lastName',
+          'idNumber', 'idType', 'country', 'governorate', 'destination', 'visitReason', 'travelAllowed',
+          'vettingResult', 'status', 'passportName', 'passportStatus', 'profession', 'placeOfIssue',
+          'birthDate', 'issueDate', 'expiryDate', 'gender', 'agency', 'center', 'serialNumber',
+          'receiveDate', 'exitDate', 'additionalInfo', 'attachmentBatchId', 'payload',
+          'recordUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == travelerId && isValidId(data.id)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 220
+        && data.idNumber is string && data.idNumber.size() <= 64
+        && data.travelAllowed in ['نعم', 'لا']
+        && data.recordUpdatedAt is string && data.recordUpdatedAt.size() <= 64
+        && isOptionalBoundedString(data, 'firstName', 80)
+        && isOptionalBoundedString(data, 'secondName', 80)
+        && isOptionalBoundedString(data, 'thirdName', 80)
+        && isOptionalBoundedString(data, 'fourthName', 80)
+        && isOptionalBoundedString(data, 'lastName', 80)
+        && isOptionalBoundedString(data, 'idType', 64)
+        && isOptionalBoundedString(data, 'country', 100)
+        && isOptionalBoundedString(data, 'governorate', 100)
+        && isOptionalBoundedString(data, 'destination', 160)
+        && isOptionalBoundedString(data, 'visitReason', 240)
+        && isOptionalBoundedString(data, 'vettingResult', 240)
+        && isOptionalBoundedString(data, 'status', 100)
+        && isOptionalBoundedString(data, 'passportName', 220)
+        && isOptionalBoundedString(data, 'passportStatus', 80)
+        && isOptionalBoundedString(data, 'profession', 120)
+        && isOptionalBoundedString(data, 'placeOfIssue', 120)
+        && isOptionalBoundedString(data, 'birthDate', 32)
+        && isOptionalBoundedString(data, 'issueDate', 32)
+        && isOptionalBoundedString(data, 'expiryDate', 32)
+        && isOptionalBoundedString(data, 'gender', 32)
+        && isOptionalBoundedString(data, 'agency', 160)
+        && isOptionalBoundedString(data, 'center', 160)
+        && isOptionalBoundedString(data, 'serialNumber', 64)
+        && isOptionalBoundedString(data, 'receiveDate', 32)
+        && isOptionalBoundedString(data, 'exitDate', 32)
+        && isOptionalBoundedString(data, 'additionalInfo', 4000)
+        && isOptionalBoundedString(data, 'attachmentBatchId', 128)
+        && (!('payload' in data) || data.payload is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidReport(data, reportId) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'status', 'recordUpdatedAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'description', 'type', 'status', 'priority',
+          'autoNumber', 'reportDate', 'sendingAuthority', 'linkedTravelerIds',
+          'attachmentBatchId', 'payload', 'recordUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == reportId && isValidId(data.id)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 280
+        && data.status in ['جديد', 'قيد التحقيق', 'معتمد', 'مرفوض']
+        && data.recordUpdatedAt is string && data.recordUpdatedAt.size() <= 64
+        && isOptionalBoundedString(data, 'description', 8000)
+        && isOptionalBoundedString(data, 'type', 120)
+        && isOptionalBoundedString(data, 'priority', 40)
+        && isOptionalBoundedString(data, 'autoNumber', 64)
+        && isOptionalBoundedString(data, 'reportDate', 32)
+        && isOptionalBoundedString(data, 'sendingAuthority', 240)
+        && isOptionalBoundedString(data, 'attachmentBatchId', 128)
+        && isValidStringList(data, 'linkedTravelerIds', 200, 128)
+        && (!('payload' in data) || data.payload is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidMofaRequest(data, requestId) {
+      return data.keys().hasAll(['id', 'ownerId', 'memoNumber', 'organization', 'approvalStatus', 'recordUpdatedAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'memoNumber', 'memoDate', 'organization', 'organizationType',
+          'requestType', 'approvalStatus', 'securityClearanceStatus', 'beneficiariesCount',
+          'attachmentBatchId', 'payload', 'recordUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == requestId && isValidId(data.id)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.memoNumber is string && data.memoNumber.size() >= 1 && data.memoNumber.size() <= 120
+        && data.organization is string && data.organization.size() >= 1 && data.organization.size() <= 240
+        && data.approvalStatus is string && data.approvalStatus.size() >= 1 && data.approvalStatus.size() <= 80
+        && data.recordUpdatedAt is string && data.recordUpdatedAt.size() <= 64
+        && isOptionalBoundedString(data, 'memoDate', 40)
+        && isOptionalBoundedString(data, 'organizationType', 120)
+        && isOptionalBoundedString(data, 'requestType', 120)
+        && isOptionalBoundedString(data, 'securityClearanceStatus', 80)
+        && isOptionalBoundedString(data, 'attachmentBatchId', 128)
+        && (!('beneficiariesCount' in data) || (data.beneficiariesCount is int && data.beneficiariesCount >= 0 && data.beneficiariesCount <= 50000))
+        && (!('payload' in data) || data.payload is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidSeizure(data, seizureId) {
+      return data.keys().hasAll(['id', 'ownerId', 'recordNumber', 'travelerName', 'status', 'recordUpdatedAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'recordNumber', 'travelerName', 'passportNumber', 'nationality',
+          'seizurePort', 'seizureDate', 'status', 'attachmentBatchId', 'payload',
+          'recordUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == seizureId && isValidId(data.id)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.recordNumber is string && data.recordNumber.size() >= 1 && data.recordNumber.size() <= 120
+        && data.travelerName is string && data.travelerName.size() >= 1 && data.travelerName.size() <= 220
+        && data.status is string && data.status.size() >= 1 && data.status.size() <= 80
+        && data.recordUpdatedAt is string && data.recordUpdatedAt.size() <= 64
+        && isOptionalBoundedString(data, 'passportNumber', 64)
+        && isOptionalBoundedString(data, 'nationality', 100)
+        && isOptionalBoundedString(data, 'seizurePort', 160)
+        && isOptionalBoundedString(data, 'seizureDate', 40)
+        && isOptionalBoundedString(data, 'attachmentBatchId', 128)
+        && (!('payload' in data) || data.payload is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidSovereignModuleRecord(data, docId, expectedModule) {
+      return data.keys().hasAll(['id', 'ownerId', 'moduleKey', 'primaryTitle', 'recordUpdatedAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'moduleKey', 'primaryTitle', 'identifier', 'status',
+          'attachmentBatchId', 'payload', 'recordUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == docId && isValidId(data.id)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.moduleKey is string && data.moduleKey == expectedModule
+        && data.primaryTitle is string && data.primaryTitle.size() >= 1 && data.primaryTitle.size() <= 280
+        && data.recordUpdatedAt is string && data.recordUpdatedAt.size() <= 64
+        && isOptionalBoundedString(data, 'identifier', 120)
+        && isOptionalBoundedString(data, 'status', 100)
+        && isOptionalBoundedString(data, 'attachmentBatchId', 128)
+        && (!('payload' in data) || data.payload is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidAuditLog(data, logId) {
+      return data.keys().hasAll(['id', 'ownerId', 'timestamp', 'officerUsername', 'action', 'targetModule', 'details', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'timestamp', 'officerUsername', 'officerName', 'officerRole',
+          'portOrDepartment', 'action', 'targetModule', 'targetRecordId', 'details',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == logId && isValidId(data.id)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.timestamp is string && data.timestamp.size() >= 1 && data.timestamp.size() <= 64
+        && data.officerUsername is string && data.officerUsername.size() >= 1 && data.officerUsername.size() <= 120
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 80
+        && data.targetModule is string && data.targetModule.size() >= 1 && data.targetModule.size() <= 120
+        && data.details is string && data.details.size() >= 1 && data.details.size() <= 2000
+        && isOptionalBoundedString(data, 'officerName', 180)
+        && isOptionalBoundedString(data, 'officerRole', 100)
+        && isOptionalBoundedString(data, 'portOrDepartment', 200)
+        && isOptionalBoundedString(data, 'targetRecordId', 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidUploadBatch(data, batchId) {
+      return data.keys().hasAll(['id', 'ownerId', 'fileName', 'totalBytes', 'totalChunks', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'fileName', 'fileType', 'totalBytes', 'totalChunks',
+          'recordsCount', 'targetModule', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == batchId && isValidId(data.id)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 260
+        && isOptionalBoundedString(data, 'fileType', 80)
+        && data.totalBytes is int && data.totalBytes >= 0 && data.totalBytes <= 200000000
+        && data.totalChunks is int && data.totalChunks >= 1 && data.totalChunks <= 2000
+        && (!('recordsCount' in data) || (data.recordsCount is int && data.recordsCount >= 0 && data.recordsCount <= 500000))
+        && isOptionalBoundedString(data, 'targetModule', 80)
+        && data.status in ['uploading', 'completed', 'failed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidUploadChunk(data, batchId) {
+      return data.keys().hasAll(['batchId', 'ownerId', 'chunkIndex', 'dataSlice', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['batchId', 'ownerId', 'chunkIndex', 'dataSlice', 'recordKey', 'createdAt', 'updatedAt'])
+        && data.batchId is string && data.batchId == batchId && isValidId(data.batchId)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.chunkIndex is int && data.chunkIndex >= 0 && data.chunkIndex < 2000
+        && data.dataSlice is string && data.dataSlice.size() <= 750000
+        && isOptionalBoundedString(data, 'recordKey', 160)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    // 4. Connectivity Probe Collection (read-only single-doc probe for startup check)
+    match /test/{docId} {
+      allow get: if isValidId(docId) && docId == 'connection';
+      allow list, create, update, delete: if false;
+    }
+
+    // 5. Users & Split PII Isolation
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().uid == request.auth.uid);
+      allow create: if isValidId(userId)
+        && isVerified()
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && (
+          isAdmin() ||
+          (isOwner(userId) && incoming().role == 'officer' && incoming().status == 'active')
+        );
+      allow update: if isValidId(userId)
+        && isVerified()
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'portOrDepartment', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if isBootstrapAdmin() || (isVerified() && existing().uid == request.auth.uid);
+        allow create: if isValidId(userId) && isValidId(docId)
+          && isVerified()
+          && (isOwner(userId) || isAdmin())
+          && isValidUserPrivateContact(incoming(), userId)
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(userId) && isValidId(docId)
+          && isVerified()
+          && isValidUserPrivateContact(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && (
+            isAdmin() ||
+            (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'militaryNumber', 'updatedAt']))
+          );
+        allow delete: if isValidId(userId) && isValidId(docId) && isAdmin();
+      }
+    }
+
+    // 6. Trusted Admin Markers
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().uid == request.auth.uid);
+      allow create: if isValidId(userId)
+        && isAdmin()
+        && isValidAdminMarker(incoming(), userId)
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(userId)
+        && isAdmin()
+        && isValidAdminMarker(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'grantedBy', 'updatedAt']);
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // 7. Travelers Collection
+    match /travelers/{travelerId} {
+      allow get: if isValidId(travelerId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(travelerId)
+        && isVerified()
+        && isValidTraveler(incoming(), travelerId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(travelerId)
+        && isVerified()
+        && isValidTraveler(incoming(), travelerId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'firstName', 'secondName', 'thirdName', 'fourthName', 'lastName',
+              'idNumber', 'idType', 'country', 'governorate', 'destination', 'visitReason',
+              'travelAllowed', 'vettingResult', 'status', 'passportName', 'passportStatus',
+              'profession', 'placeOfIssue', 'birthDate', 'issueDate', 'expiryDate', 'gender',
+              'agency', 'center', 'serialNumber', 'receiveDate', 'exitDate', 'additionalInfo',
+              'attachmentBatchId', 'payload', 'recordUpdatedAt', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(travelerId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    // 8. Reports Collection (with terminal state locking on معتمد / مرفوض)
+    match /reports/{reportId} {
+      allow get: if isValidId(reportId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(reportId)
+        && isVerified()
+        && isValidReport(incoming(), reportId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(reportId)
+        && isVerified()
+        && isValidReport(incoming(), reportId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && !(existing().status in ['معتمد', 'مرفوض'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'type', 'status', 'priority', 'autoNumber',
+              'reportDate', 'sendingAuthority', 'linkedTravelerIds', 'attachmentBatchId',
+              'payload', 'recordUpdatedAt', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(reportId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    // 9. MOFA Visa Requests Collection
+    match /mofaRequests/{requestId} {
+      allow get: if isValidId(requestId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(requestId)
+        && isVerified()
+        && isValidMofaRequest(incoming(), requestId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(requestId)
+        && isVerified()
+        && isValidMofaRequest(incoming(), requestId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'memoNumber', 'memoDate', 'organization', 'organizationType', 'requestType',
+              'approvalStatus', 'securityClearanceStatus', 'beneficiariesCount',
+              'attachmentBatchId', 'payload', 'recordUpdatedAt', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(requestId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    // 10. Passport Seizures Collection
+    match /seizures/{seizureId} {
+      allow get: if isValidId(seizureId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(seizureId)
+        && isVerified()
+        && isValidSeizure(incoming(), seizureId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(seizureId)
+        && isVerified()
+        && isValidSeizure(incoming(), seizureId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && existing().status != 'تم التسليم'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'recordNumber', 'travelerName', 'passportNumber', 'nationality',
+              'seizurePort', 'seizureDate', 'status', 'attachmentBatchId',
+              'payload', 'recordUpdatedAt', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(seizureId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    // 11. Sovereign Module Collections
+    match /migrants/{docId} {
+      allow get: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'migrants') && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time;
+      allow update: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'migrants') && incoming().id == existing().id && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (isAdmin() || (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['primaryTitle', 'identifier', 'status', 'attachmentBatchId', 'payload', 'recordUpdatedAt', 'updatedAt'])));
+      allow delete: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    match /refugees/{docId} {
+      allow get: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'refugees') && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time;
+      allow update: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'refugees') && incoming().id == existing().id && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (isAdmin() || (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['primaryTitle', 'identifier', 'status', 'attachmentBatchId', 'payload', 'recordUpdatedAt', 'updatedAt'])));
+      allow delete: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    match /foreigners/{docId} {
+      allow get: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'foreigners') && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time;
+      allow update: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'foreigners') && incoming().id == existing().id && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (isAdmin() || (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['primaryTitle', 'identifier', 'status', 'attachmentBatchId', 'payload', 'recordUpdatedAt', 'updatedAt'])));
+      allow delete: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    match /permits/{docId} {
+      allow get: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'permits') && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time;
+      allow update: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'permits') && incoming().id == existing().id && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (isAdmin() || (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['primaryTitle', 'identifier', 'status', 'attachmentBatchId', 'payload', 'recordUpdatedAt', 'updatedAt'])));
+      allow delete: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    match /companies/{docId} {
+      allow get: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'companies') && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time;
+      allow update: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'companies') && incoming().id == existing().id && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (isAdmin() || (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['primaryTitle', 'identifier', 'status', 'attachmentBatchId', 'payload', 'recordUpdatedAt', 'updatedAt'])));
+      allow delete: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    match /citizenshipCases/{docId} {
+      allow get: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'citizenshipCases') && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time;
+      allow update: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'citizenshipCases') && incoming().id == existing().id && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (isAdmin() || (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['primaryTitle', 'identifier', 'status', 'attachmentBatchId', 'payload', 'recordUpdatedAt', 'updatedAt'])));
+      allow delete: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    match /correspondence/{docId} {
+      allow get: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'correspondence') && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time;
+      allow update: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'correspondence') && incoming().id == existing().id && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (isAdmin() || (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['primaryTitle', 'identifier', 'status', 'attachmentBatchId', 'payload', 'recordUpdatedAt', 'updatedAt'])));
+      allow delete: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    match /movements/{docId} {
+      allow get: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'movements') && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time;
+      allow update: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'movements') && incoming().id == existing().id && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (isAdmin() || (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['primaryTitle', 'identifier', 'status', 'attachmentBatchId', 'payload', 'recordUpdatedAt', 'updatedAt'])));
+      allow delete: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    match /portOfficers/{docId} {
+      allow get: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'portOfficers') && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time;
+      allow update: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'portOfficers') && incoming().id == existing().id && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (isAdmin() || (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['primaryTitle', 'identifier', 'status', 'attachmentBatchId', 'payload', 'recordUpdatedAt', 'updatedAt'])));
+      allow delete: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    // 12. Append-Only Audit Logs
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(logId)
+        && isVerified()
+        && isValidAuditLog(incoming(), logId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // 13. High-Volume Upload Batches & Chunk Subcollection (Master Gate)
+    match /uploadBatches/{batchId} {
+      allow get: if isValidId(batchId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(batchId)
+        && isVerified()
+        && isValidUploadBatch(incoming(), batchId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(batchId)
+        && isVerified()
+        && isValidUploadBatch(incoming(), batchId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && existing().status != 'completed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['totalChunks', 'recordsCount', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(batchId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+
+      match /chunks/{chunkId} {
+        allow get: if isValidId(batchId) && isValidId(chunkId) && (
+          isAdmin() ||
+          (isVerified() && get(/databases/$(database)/documents/uploadBatches/$(batchId)).data.ownerId == request.auth.uid)
+        );
+        allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+        allow create: if isValidId(batchId) && isValidId(chunkId)
+          && isVerified()
+          && isValidUploadChunk(incoming(), batchId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/uploadBatches/$(batchId))
+          && (
+            isAdmin() ||
+            get(/databases/$(database)/documents/uploadBatches/$(batchId)).data.ownerId == request.auth.uid
+          );
+        allow update: if isValidId(batchId) && isValidId(chunkId)
+          && isVerified()
+          && isValidUploadChunk(incoming(), batchId)
+          && incoming().batchId == existing().batchId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && (
+            isAdmin() ||
+            (
+              get(/databases/$(database)/documents/uploadBatches/$(batchId)).data.ownerId == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['dataSlice', 'recordKey', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(batchId) && isValidId(chunkId) && (
+          isAdmin() ||
+          (isVerified() && get(/databases/$(database)/documents/uploadBatches/$(batchId)).data.ownerId == request.auth.uid)
+        );
+      }
+    }
+  }
+}

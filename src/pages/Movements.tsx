@@ -318,7 +318,7 @@ const Movements = () => {
       {/* Desktop Bounded Sticky Table */}
       <div className="hidden md:block bg-card rounded-xl shadow-md border adaptive-table-container" id="movements-table">
         <Table className="min-w-[800px] w-full">
-          <TableHeader className="bg-muted/95 backdrop-blur-xs sticky top-0 z-10 shadow-2xs">
+          <TableHeader className="bg-muted border-b">
             <TableRow>
               <TableHead className="text-right">النوع</TableHead>
               <TableHead className="text-right">رقم اللوحة</TableHead>
@@ -419,17 +419,17 @@ const Movements = () => {
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent
-          className="max-w-2xl w-[95vw] max-h-[92dvh] p-0 flex flex-col overflow-hidden"
+          className="max-w-2xl w-[95vw] max-h-[92dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region"
           dir="rtl"
           onKeyDown={handleEnterAdvanceFocus}
         >
-          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 shrink-0 pl-10">
+          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 pl-10">
             <DialogTitle className="text-right">{editing ? 'تعديل سجل الحركة' : 'تسجيل حركة جديدة'}</DialogTitle>
             <DialogDescription className="text-right">
               تحقق آلي من المركبات التي لا تزال في مهمة خروج مع اقتراحات السائقين والعودة السريعة.
             </DialogDescription>
           </DialogHeader>
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden adaptive-scroll-region p-4 sm:p-5 space-y-4">
+          <div className="p-4 sm:p-5 space-y-4">
             {pendingDraft && !editing && (
               <DraftRecoveryBanner
                 savedAt={pendingDraft.savedAt}
@@ -584,7 +584,7 @@ const Movements = () => {
               )}
             </div>
           </div>
-          <div className="shrink-0 p-3.5 sm:p-4 border-t bg-slate-50/95 backdrop-blur-xs flex flex-col-reverse sm:flex-row gap-2 justify-end">
+          <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex flex-col-reverse sm:flex-row gap-2 justify-end">
             <Button variant="outline" onClick={() => setOpen(false)} className="w-full sm:w-auto">
               إلغاء
             </Button>

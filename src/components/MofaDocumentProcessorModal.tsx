@@ -20,7 +20,8 @@ import {
   Users,
   Sparkles,
   FileCheck,
-  ArrowRight
+  ArrowRight,
+  Package
 } from 'lucide-react';
 import { parseMofaDocument, MofaParsedResult } from '@/lib/mofaDocumentParser';
 import {
@@ -247,9 +248,9 @@ export const MofaDocumentProcessorModal: React.FC<MofaDocumentProcessorModalProp
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-4xl w-[95vw] h-[92dvh] max-h-[92dvh] p-0 flex flex-col overflow-hidden font-sans text-right" dir="rtl">
-        <DialogHeader className="p-3.5 sm:p-5 border-b bg-muted/20 shrink-0">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pl-8 sm:pl-10">
+      <DialogContent className="max-w-4xl w-[95vw] max-h-[92dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region font-sans text-right" dir="rtl">
+        <DialogHeader className="p-3.5 sm:p-5 border-b bg-muted/20">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="flex items-center gap-2 min-w-0">
               <div className="p-2 bg-primary/10 rounded-xl text-primary shrink-0">
                 <Sparkles className="w-5 h-5 text-primary" />
@@ -272,7 +273,7 @@ export const MofaDocumentProcessorModal: React.FC<MofaDocumentProcessorModalProp
           </div>
         </DialogHeader>
 
-        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden adaptive-scroll-region p-3.5 sm:p-5">
+        <div className="p-3.5 sm:p-5">
           {loading ? (
             <div className="py-16 flex flex-col items-center justify-center text-center space-y-4">
               <div className="relative">
@@ -451,7 +452,7 @@ export const MofaDocumentProcessorModal: React.FC<MofaDocumentProcessorModalProp
               </div>
 
               {/* Mobile Adaptive Vertical Cards */}
-              <div className="md:hidden border border-slate-200 rounded-xl overflow-hidden max-h-60 overflow-y-auto adaptive-scroll-region divide-y divide-slate-100 bg-white">
+              <div className="md:hidden border border-slate-200 rounded-xl divide-y divide-slate-100 bg-white">
                 {req?.beneficiaries.map((b: MofaBeneficiary, idx: number) => (
                   <div key={idx} className="p-3 space-y-1.5 text-xs">
                     <div className="flex items-center justify-between gap-2">
@@ -470,17 +471,18 @@ export const MofaDocumentProcessorModal: React.FC<MofaDocumentProcessorModalProp
                 )}
               </div>
 
-              {/* Desktop Bounded Sticky Table */}
-              <div className="hidden md:block border border-slate-200 rounded-xl overflow-hidden max-h-56 overflow-auto adaptive-scroll-region">
+              {/* Desktop Table (No sticky thead) */}
+              <div className="hidden md:block border border-slate-200 rounded-xl overflow-x-auto adaptive-scroll-region">
                 <table className="w-full text-right text-xs">
-                  <thead className="bg-slate-100 text-slate-700 font-semibold sticky top-0 z-10">
+                  <thead className="bg-slate-100 text-slate-700 font-semibold">
                     <tr>
                       <th className="p-2.5">#</th>
                       <th className="p-2.5">الاسم الكامل</th>
-                      <th className="p-2.5">رقم الجواز</th>
+                      <th className="p-2.5">رقم الجواز / الوثيقة</th>
                       <th className="p-2.5">الجنسية</th>
-                      <th className="p-2.5">المسمى الوظيفي / الدور</th>
-                      <th className="p-2.5">فترة المهمة / الوجهة</th>
+                      <th className="p-2.5">الجهة / المشروع</th>
+                      <th className="p-2.5">الوظيفة / التخصص</th>
+                      <th className="p-2.5">المسار / المرجع</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -493,22 +495,34 @@ export const MofaDocumentProcessorModal: React.FC<MofaDocumentProcessorModalProp
                             <span className="block text-[10px] text-slate-500 font-normal">{b.fullNameEn}</span>
                           )}
                         </td>
-                        <td className="p-2.5 font-mono font-semibold text-primary">{b.passportNumber}</td>
+                        <td className="p-2.5 font-mono font-semibold text-primary">
+                          {b.passportNumber}
+                          {b.passportType && <span className="block text-[10px] text-slate-400 font-normal">{b.passportType}</span>}
+                        </td>
                         <td className="p-2.5">
                           <Badge variant="outline" className="text-[10px] py-0">
                             {b.nationality}
                           </Badge>
                         </td>
-                        <td className="p-2.5 text-slate-600">{b.profession || 'خبير / موظف'}</td>
+                        <td className="p-2.5 text-slate-700">
+                          <div>{b.agencyName || b.orgCode || req.organization}</div>
+                          {b.projectCode && <span className="text-[10px] font-mono text-slate-400">{b.projectCode}</span>}
+                        </td>
+                        <td className="p-2.5 text-slate-600">{b.profession || b.paxSubCategory || 'خبير / موظف'}</td>
                         <td className="p-2.5 text-slate-500">
-                          {b.missionDuration || b.workLocation || 'اليمن'}
+                          <div>{b.sectorRoute || (b.startPoint && b.endPoint ? `${b.startPoint} ← ${b.endPoint}` : '') || b.missionDuration || b.workLocation || 'اليمن'}</div>
+                          {(b.bookingNumber || b.paxIdNumber || b.remark || b.comment) && (
+                            <span className="block text-[10px] font-mono text-slate-400">
+                              {[b.bookingNumber || b.paxIdNumber, b.remark || b.comment].filter(Boolean).join(' • ')}
+                            </span>
+                          )}
                         </td>
                       </tr>
                     ))}
                     {(!req?.beneficiaries || req.beneficiaries.length === 0) && (
                       <tr>
-                        <td colSpan={6} className="text-center py-6 text-slate-400">
-                          لا توجد أسماء مستخرجة في هذا القسم
+                        <td colSpan={7} className="text-center py-6 text-slate-400">
+                          لا توجد أسماء ركاب مستخرجة (وثيقة شحن جوي أو بيانات عامة)
                         </td>
                       </tr>
                     )}
@@ -519,17 +533,86 @@ export const MofaDocumentProcessorModal: React.FC<MofaDocumentProcessorModalProp
 
             {/* Flight or Dispatch Details if applicable */}
             {req?.flightDetails && (
-              <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl space-y-1">
-                <div className="flex items-center gap-2 text-blue-900 font-bold text-xs">
-                  <Plane className="w-4 h-4 text-blue-700" />
-                  بيانات رحلة الطيران المكتشفة:
+              <div className="p-3.5 bg-blue-50 border border-blue-200 rounded-xl space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-blue-900 font-bold text-xs">
+                    <Plane className="w-4 h-4 text-blue-700" />
+                    بيانات رحلة الطيران والشحن المكتشفة:
+                  </div>
+                  {req.flightDetails.aircraftRegistration && (
+                    <Badge variant="outline" className="bg-white font-mono text-[10px]">
+                      التسجيل: {req.flightDetails.aircraftRegistration}
+                    </Badge>
+                  )}
                 </div>
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs text-blue-800">
-                  <div><strong>نداء الرحلة:</strong> {req.flightDetails.callSign || 'MSF Flight'}</div>
+                  <div><strong>نداء الرحلة:</strong> {req.flightDetails.callSign || 'MSF / UNHAS'}</div>
                   <div><strong>المسار:</strong> {req.flightDetails.route || 'صنعاء - عدن'}</div>
                   <div><strong>تاريخ الرحلة:</strong> {req.flightDetails.flightDate || req.memoDate}</div>
-                  <div><strong>طراز الطائرة:</strong> {req.flightDetails.aircraftType || 'Dash-8'}</div>
+                  <div><strong>المشغّل / الطراز:</strong> {[req.flightDetails.operatorName, req.flightDetails.aircraftType].filter(Boolean).join(' • ') || 'Dash-8'}</div>
                 </div>
+
+                {req.flightDetails.legs && req.flightDetails.legs.length > 0 && (
+                  <div className="overflow-x-auto bg-white rounded-lg border border-blue-100">
+                    <table className="w-full text-right text-[11px]">
+                      <thead className="bg-blue-100/60 text-blue-950 font-bold">
+                        <tr>
+                          <th className="p-2">المقطع</th>
+                          <th className="p-2">من ← إلى</th>
+                          <th className="p-2">ETD / ETA</th>
+                          <th className="p-2">ركاب</th>
+                          <th className="p-2">وزن الشحن</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-blue-50">
+                        {req.flightDetails.legs.map((leg, lIdx) => (
+                          <tr key={lIdx}>
+                            <td className="p-2 font-mono">#{lIdx + 1}</td>
+                            <td className="p-2 font-mono font-bold">{leg.legName}</td>
+                            <td className="p-2 font-mono">{leg.etdUtc || leg.etdLocal || '—'} / {leg.etaUtc || leg.etaLocal || '—'}</td>
+                            <td className="p-2 font-mono">{leg.totalPax ?? leg.paxOn ?? '—'}</td>
+                            <td className="p-2 font-mono">{leg.totalFreightKg !== undefined ? `${leg.totalFreightKg} كجم` : (leg.freightOnKg !== undefined ? `${leg.freightOnKg} كجم` : '—')}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {req.flightDetails.cargoItems && req.flightDetails.cargoItems.length > 0 && (
+                  <div className="space-y-1.5 pt-1">
+                    <div className="flex items-center gap-1.5 text-amber-900 font-bold text-xs">
+                      <Package className="w-4 h-4 text-amber-600" />
+                      <span>قائمة البضائع والشحن الجوي ({req.flightDetails.cargoItems.length} شحنة — {req.flightDetails.totalPacks || 0} طرد — {req.flightDetails.totalCargoKg || 0} كجم)</span>
+                    </div>
+                    <div className="overflow-x-auto bg-white rounded-lg border border-amber-200">
+                      <table className="w-full text-right text-[11px]">
+                        <thead className="bg-amber-50 text-amber-950 font-bold">
+                          <tr>
+                            <th className="p-2">رقم البوليصة</th>
+                            <th className="p-2">الوصف</th>
+                            <th className="p-2">الجهة</th>
+                            <th className="p-2">الطرود</th>
+                            <th className="p-2">الوزن</th>
+                            <th className="p-2">المسار / ملاحظة</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-amber-100">
+                          {req.flightDetails.cargoItems.map((c, cIdx) => (
+                            <tr key={c.id || cIdx}>
+                              <td className="p-2 font-mono font-bold text-primary">{c.awbNumber || c.shippingNumber || c.bookNumber || '—'}</td>
+                              <td className="p-2 font-semibold text-slate-900">{c.description}</td>
+                              <td className="p-2 text-slate-600">{c.agency || c.org || '—'}</td>
+                              <td className="p-2 font-mono">{c.packsCount ?? 1}</td>
+                              <td className="p-2 font-mono font-bold text-amber-700">{c.weightKg !== undefined ? `${c.weightKg} كجم` : '—'}</td>
+                              <td className="p-2 text-slate-500">{[c.routing || `${c.startPoint || ''} ${c.endPoint ? '← ' + c.endPoint : ''}`.trim(), c.remark].filter(Boolean).join(' • ') || '—'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -596,8 +679,8 @@ export const MofaDocumentProcessorModal: React.FC<MofaDocumentProcessorModalProp
           )}
         </div>
 
-        {/* Pinned Always-Visible Footer */}
-        <div className="shrink-0 p-3.5 sm:p-4 border-t border-slate-200 bg-slate-50/95 backdrop-blur-xs flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2 z-10">
+        {/* In-flow Footer */}
+        <div className="p-3.5 sm:p-4 border-t border-slate-200 bg-slate-50 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2">
           {step === 'review' ? (
             <>
               <Button variant="outline" onClick={onClose} className="w-full sm:w-auto">

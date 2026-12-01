@@ -1,0 +1,368 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public operational officer profile and non-PII RBAC role assignment.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "role": { "type": "string", "enum": ["admin", "supervisor", "officer", "data_entry"] },
+        "portOrDepartment": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "status", "createdAt", "updatedAt"]
+    },
+    "UserPrivateContact": {
+      "title": "UserPrivateContact",
+      "description": "Isolated PII subcollection storing officer email, phone, and military serial.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "militaryNumber": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Trusted admin marker document granting system-wide administrative privileges.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "grantedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt", "updatedAt"]
+    },
+    "ConnectionTest": {
+      "title": "ConnectionTest",
+      "description": "Connectivity probe document checked on boot.",
+      "type": "object",
+      "properties": {
+        "ok": { "type": "boolean" }
+      },
+      "required": ["ok"]
+    },
+    "Traveler": {
+      "title": "Traveler",
+      "description": "Border traveler and passport clearance record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 220 },
+        "firstName": { "type": "string", "maxLength": 80 },
+        "secondName": { "type": "string", "maxLength": 80 },
+        "thirdName": { "type": "string", "maxLength": 80 },
+        "fourthName": { "type": "string", "maxLength": 80 },
+        "lastName": { "type": "string", "maxLength": 80 },
+        "idNumber": { "type": "string", "maxLength": 64 },
+        "idType": { "type": "string", "maxLength": 64 },
+        "country": { "type": "string", "maxLength": 100 },
+        "governorate": { "type": "string", "maxLength": 100 },
+        "destination": { "type": "string", "maxLength": 160 },
+        "visitReason": { "type": "string", "maxLength": 240 },
+        "travelAllowed": { "type": "string", "enum": ["نعم", "لا"] },
+        "vettingResult": { "type": "string", "maxLength": 240 },
+        "status": { "type": "string", "maxLength": 100 },
+        "passportName": { "type": "string", "maxLength": 220 },
+        "passportStatus": { "type": "string", "maxLength": 80 },
+        "profession": { "type": "string", "maxLength": 120 },
+        "placeOfIssue": { "type": "string", "maxLength": 120 },
+        "birthDate": { "type": "string", "maxLength": 32 },
+        "issueDate": { "type": "string", "maxLength": 32 },
+        "expiryDate": { "type": "string", "maxLength": 32 },
+        "gender": { "type": "string", "maxLength": 32 },
+        "agency": { "type": "string", "maxLength": 160 },
+        "center": { "type": "string", "maxLength": 160 },
+        "serialNumber": { "type": "string", "maxLength": 64 },
+        "receiveDate": { "type": "string", "maxLength": 32 },
+        "exitDate": { "type": "string", "maxLength": 32 },
+        "additionalInfo": { "type": "string", "maxLength": 4000 },
+        "attachmentBatchId": { "type": "string", "maxLength": 128 },
+        "payload": { "type": "object" },
+        "recordUpdatedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "fullName", "idNumber", "travelAllowed", "recordUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Security intelligence or passport dispatch report.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 280 },
+        "description": { "type": "string", "maxLength": 8000 },
+        "type": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["جديد", "قيد التحقيق", "معتمد", "مرفوض"] },
+        "priority": { "type": "string", "maxLength": 40 },
+        "autoNumber": { "type": "string", "maxLength": 64 },
+        "reportDate": { "type": "string", "maxLength": 32 },
+        "sendingAuthority": { "type": "string", "maxLength": 240 },
+        "linkedTravelerIds": { "type": "array" },
+        "attachmentBatchId": { "type": "string", "maxLength": 128 },
+        "payload": { "type": "object" },
+        "recordUpdatedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "status", "recordUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "MofaVisaRequest": {
+      "title": "MofaVisaRequest",
+      "description": "MOFA diplomatic memo, flight manifest, and INGO visa request.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memoNumber": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "memoDate": { "type": "string", "maxLength": 40 },
+        "organization": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "organizationType": { "type": "string", "maxLength": 120 },
+        "requestType": { "type": "string", "maxLength": 120 },
+        "approvalStatus": { "type": "string", "maxLength": 80 },
+        "securityClearanceStatus": { "type": "string", "maxLength": 80 },
+        "beneficiariesCount": { "type": "integer" },
+        "attachmentBatchId": { "type": "string", "maxLength": 128 },
+        "payload": { "type": "object" },
+        "recordUpdatedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "memoNumber", "organization", "approvalStatus", "recordUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "PassportSeizure": {
+      "title": "PassportSeizure",
+      "description": "Passport seizure log and forensic inspection timeline.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recordNumber": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "travelerName": { "type": "string", "minLength": 1, "maxLength": 220 },
+        "passportNumber": { "type": "string", "maxLength": 64 },
+        "nationality": { "type": "string", "maxLength": 100 },
+        "seizurePort": { "type": "string", "maxLength": 160 },
+        "seizureDate": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "maxLength": 80 },
+        "attachmentBatchId": { "type": "string", "maxLength": 128 },
+        "payload": { "type": "object" },
+        "recordUpdatedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "recordNumber", "travelerName", "status", "recordUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "SovereignModuleRecord": {
+      "title": "SovereignModuleRecord",
+      "description": "Structured sovereign module record (migrants, refugees, foreigners, permits, companies, citizenship, correspondence, movements, officers).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "moduleKey": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "primaryTitle": { "type": "string", "minLength": 1, "maxLength": 280 },
+        "identifier": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "maxLength": 100 },
+        "attachmentBatchId": { "type": "string", "maxLength": 128 },
+        "payload": { "type": "object" },
+        "recordUpdatedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "moduleKey", "primaryTitle", "recordUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "AuditLogRecord": {
+      "title": "AuditLogRecord",
+      "description": "Immutable audit trail record capturing officer actions and security events.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "timestamp": { "type": "string", "maxLength": 64 },
+        "officerUsername": { "type": "string", "maxLength": 120 },
+        "officerName": { "type": "string", "maxLength": 180 },
+        "officerRole": { "type": "string", "maxLength": 100 },
+        "portOrDepartment": { "type": "string", "maxLength": 200 },
+        "action": { "type": "string", "maxLength": 80 },
+        "targetModule": { "type": "string", "maxLength": 120 },
+        "targetRecordId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "timestamp", "officerUsername", "action", "targetModule", "details", "createdAt", "updatedAt"]
+    },
+    "UploadBatch": {
+      "title": "UploadBatch",
+      "description": "Parent manifest for chunked high-volume file/attachment uploads exceeding 1MB.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "fileType": { "type": "string", "maxLength": 80 },
+        "totalBytes": { "type": "integer" },
+        "totalChunks": { "type": "integer" },
+        "recordsCount": { "type": "integer" },
+        "targetModule": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["uploading", "completed", "failed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "fileName", "totalBytes", "totalChunks", "status", "createdAt", "updatedAt"]
+    },
+    "UploadBatchChunk": {
+      "title": "UploadBatchChunk",
+      "description": "Subcollection chunk (<750KB) belonging to a parent UploadBatch.",
+      "type": "object",
+      "properties": {
+        "batchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chunkIndex": { "type": "integer" },
+        "dataSlice": { "type": "string", "maxLength": 750000 },
+        "recordKey": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["batchId", "ownerId", "chunkIndex", "dataSlice", "createdAt", "updatedAt"]
+    },
+    "AiBrainRule": {
+      "title": "AiBrainRule",
+      "description": "Self-learning AI Brain foundational or user-taught classification, extraction, validation, translation, or handwriting rule.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "instructionText": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "keywords": { "type": "array", "items": { "type": "string", "maxLength": 80 } },
+        "targetCategory": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "ruleType": { "type": "string", "enum": ["routing", "extraction", "validation", "translation", "handwriting"] },
+        "isFoundational": { "type": "boolean" },
+        "enabled": { "type": "boolean" },
+        "hits": { "type": "integer" },
+        "confidence": { "type": "number" },
+        "recordUpdatedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "instructionText", "targetCategory", "ruleType", "isFoundational", "enabled", "hits", "confidence", "recordUpdatedAt", "createdAt", "updatedAt"]
+    },
+    "AiBrainSnapshot": {
+      "title": "AiBrainSnapshot",
+      "description": "Evolving AI Brain database snapshot containing learned mappings, facts, handwriting lexicon, and evolution log.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "knowledgeVersion": { "type": "integer" },
+        "payload": { "type": "object" },
+        "recordUpdatedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "knowledgeVersion", "payload", "recordUpdatedAt", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public officer role & department metadata (PII isolated in private subcollection)."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateContact" },
+      "description": "Restricted PII contact record for the user or admins."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Trusted database marker for elevated administrators."
+    },
+    "/test/{docId}": {
+      "schema": { "$ref": "#/entities/ConnectionTest" },
+      "description": "Read-only connectivity probe document."
+    },
+    "/travelers/{travelerId}": {
+      "schema": { "$ref": "#/entities/Traveler" },
+      "description": "Synchronized individual traveler clearance documents."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Synchronized security & transport intelligence reports."
+    },
+    "/mofaRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/MofaVisaRequest" },
+      "description": "Synchronized MOFA memos and international flight manifests."
+    },
+    "/seizures/{seizureId}": {
+      "schema": { "$ref": "#/entities/PassportSeizure" },
+      "description": "Synchronized passport seizure records."
+    },
+    "/migrants/{migrantId}": {
+      "schema": { "$ref": "#/entities/SovereignModuleRecord" },
+      "description": "Synchronized undocumented migrant records."
+    },
+    "/refugees/{refugeeId}": {
+      "schema": { "$ref": "#/entities/SovereignModuleRecord" },
+      "description": "Synchronized refugee records."
+    },
+    "/foreigners/{foreignerId}": {
+      "schema": { "$ref": "#/entities/SovereignModuleRecord" },
+      "description": "Synchronized foreigner residency records."
+    },
+    "/permits/{permitId}": {
+      "schema": { "$ref": "#/entities/SovereignModuleRecord" },
+      "description": "Synchronized internal movement permits."
+    },
+    "/companies/{companyId}": {
+      "schema": { "$ref": "#/entities/SovereignModuleRecord" },
+      "description": "Synchronized monitored travel agencies & companies."
+    },
+    "/citizenshipCases/{caseId}": {
+      "schema": { "$ref": "#/entities/SovereignModuleRecord" },
+      "description": "Synchronized citizenship and legal cases."
+    },
+    "/correspondence/{letterId}": {
+      "schema": { "$ref": "#/entities/SovereignModuleRecord" },
+      "description": "Synchronized official correspondence."
+    },
+    "/movements/{movementId}": {
+      "schema": { "$ref": "#/entities/SovereignModuleRecord" },
+      "description": "Synchronized patrol vehicle movements."
+    },
+    "/portOfficers/{officerId}": {
+      "schema": { "$ref": "#/entities/SovereignModuleRecord" },
+      "description": "Synchronized port officer roster."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogRecord" },
+      "description": "Append-only security audit logs."
+    },
+    "/uploadBatches/{batchId}": {
+      "schema": { "$ref": "#/entities/UploadBatch" },
+      "description": "Parent upload batch manifests for high-volume datasets & scans."
+    },
+    "/uploadBatches/{batchId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/UploadBatchChunk" },
+      "description": "Chunked payload fragments (<750KB) linked to a parent UploadBatch."
+    },
+    "/aiBrainRules/{ruleId}": {
+      "schema": { "$ref": "#/entities/AiBrainRule" },
+      "description": "Evolving AI Brain foundational & learned rules."
+    },
+    "/aiBrainSnapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/AiBrainSnapshot" },
+      "description": "Evolving AI Brain database snapshot."
+    }
+  }
+}

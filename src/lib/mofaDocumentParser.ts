@@ -5,9 +5,19 @@
 
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { MofaVisaRequest, MofaBeneficiary } from './types';
-import { generateId, normalizeArabic } from './storage';
-import { extractStructuredPdfPages, sanitizeExtractedArabicName } from './localDocumentParser';
+import { MofaVisaRequest, MofaBeneficiary, MofaCargoItem, MofaFlightLeg } from './types';
+import { generateId } from './storage';
+import {
+  extractAndValidatePersonName,
+  isValidPassportOrDocNumber,
+  sanitizeExtractedArabicName,
+  toWesternDigits
+} from './nameSanitizer';
+import {
+  extractStructuredPdfPages,
+  formatParsedDate,
+  PdfStructuredLine
+} from './localDocumentParser';
 
 if (typeof window !== 'undefined') {
   try {
@@ -30,7 +40,9 @@ export interface MofaParsedResult {
 /**
  * 1. استخراج النصوص وهيكلة الخلايا من ملف PDF محلياً عبر الموجه والتدوير وتجميع خلايا RTL
  */
-export async function extractPdfTextAndLines(fileData: ArrayBuffer): Promise<{ fullText: string; pagesLines: string[][] }> {
+export async function extractPdfTextAndLines(
+  fileData: ArrayBuffer
+): Promise<{ fullText: string; pagesLines: string[][]; structuredLines: PdfStructuredLine[] }> {
   const struct = await extractStructuredPdfPages(fileData);
   const pagesLines: string[][] = [];
   for (let p = 1; p <= struct.numPages; p++) {
@@ -39,124 +51,579 @@ export async function extractPdfTextAndLines(fileData: ArrayBuffer): Promise<{ f
   }
   return {
     fullText: struct.docText,
-    pagesLines
+    pagesLines,
+    structuredLines: struct.structuredLines
   };
 }
 
+const MONTH_MAP: Record<string, string> = {
+  jan: '01', january: '01',
+  feb: '02', february: '02',
+  mar: '03', march: '03',
+  apr: '04', april: '04',
+  may: '05',
+  jun: '06', june: '06',
+  jul: '07', july: '07',
+  aug: '08', august: '08',
+  sep: '09', sept: '09', september: '09',
+  oct: '10', october: '10',
+  nov: '11', november: '11',
+  dec: '12', december: '12'
+};
+
+function parseManifestDateToIso(rawText: string): string {
+  const txt = toWesternDigits(rawText);
+  // e.g. "Tuesday, 24 November 2026" or "24 November 2026" or "23-Nov-26"
+  const fullMonth = txt.match(/(\d{1,2})[\s,\-]+(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[\s,\-]+(\d{2,4})/i);
+  if (fullMonth) {
+    const day = fullMonth[1].padStart(2, '0');
+    const month = MONTH_MAP[fullMonth[2].toLowerCase()] || '01';
+    const year = fullMonth[3].length === 2 ? `20${fullMonth[3]}` : fullMonth[3];
+    return `${year}-${month}-${day}`;
+  }
+  const iso = formatParsedDate(txt);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+  return new Date().toISOString().split('T')[0];
+}
+
+function parsePassportAndType(rawPassportField: string): {
+  passportNumber: string;
+  passportType: MofaBeneficiary['passportType'];
+} {
+  const clean = toWesternDigits(rawPassportField).trim().replace(/\s+/g, ' ');
+  let passportType: MofaBeneficiary['passportType'] = 'عادي';
+  if (/UNLP#/i.test(clean)) {
+    passportType = 'جواز مرور أمم متحدة (UN LP)';
+  } else if (/LP#/i.test(clean)) {
+    passportType = 'جواز مرور الاتحاد الأوروبي (EU LP)';
+  }
+  const stripped = clean.replace(/^(?:UNLP|EU\s*LP|LP|NP)#\s*/i, '').replace(/\s+/g, '').toUpperCase();
+  return { passportNumber: stripped, passportType };
+}
+
+function extractClearanceFromComment(comment: string): string | undefined {
+  if (!comment) return undefined;
+  if (/\bRES(?:IDENCY)?\b/i.test(comment)) return 'إقامة سارية';
+  if (/\bVISA\b/i.test(comment)) return 'تأشيرة دخول';
+  return undefined;
+}
+
 /**
- * 2. تحليل مانيفست رحلات الطيران التابعة للمنظمات (MSF / UN Flight Manifests)
+ * تحليل مانيفست الأمم المتحدة / UNHAS / Air-Tec (ركاب أو شحن جوي)
  */
-function parseFlightManifest(fullText: string, lines: string[], fileName: string): MofaParsedResult | null {
-  const isFlight = /FLIGHT MANIFEST|Aircraft|Route|BEECH|Call Sign|JIB - ADE|JIB - SAH|Pax Manifest/i.test(fullText);
-  if (!isFlight) return null;
+function parseUnhasAirTecManifest(fullText: string, lines: string[], fileName: string): MofaParsedResult | null {
+  const isUnhasFreight = /YEMEN\s+Freight\s+Manifest|Freight\s*\(kgs\)\s*on\s*at/i.test(fullText);
+  const isUnhasPax = /YEMEN\s+Passenger\s+Manifest|Operated\s+By\s+Air-Tec\s+YEMEN|Callsign:\s*UNO/i.test(fullText);
+  if (!isUnhasFreight && !isUnhasPax) return null;
 
-  // Extract flight date
-  let flightDate = new Date().toISOString().split('T')[0];
-  const dateMatch = fullText.match(/(\d{1,2})[-/ ]([A-Za-z]{3})[-/ ](\d{2,4})/i) || fullText.match(/Date[:\s]+([^\n\r]+)/i);
-  if (dateMatch) {
-    flightDate = dateMatch[0].trim();
-  }
+  const flightDate = parseManifestDateToIso(
+    (fullText.match(/Date:\s*([^\n\r]+)/i)?.[1] || fullText)
+  );
+  const aircraftRaw = fullText.match(/Aircraft:\s*([^\n\r]+?)(?=\s+Callsign:|\n|$)/i)?.[1]?.trim() || 'ZS-SNJ (Beech 1900)';
+  const regMatch = aircraftRaw.match(/^([A-Z0-9\-]+)\s*\(([^)]+)\)/i);
+  const aircraftRegistration = regMatch ? regMatch[1].trim() : aircraftRaw.split(/\s+/)[0] || 'ZS-SNJ';
+  const aircraftType = regMatch ? regMatch[2].trim() : aircraftRaw;
 
-  // Extract route
-  let route = 'جيبوتي (JIB) - عدن (ADE) - صنعاء (SAH) - جيبوتي (JIB)';
-  const routeMatch = fullText.match(/ROUTE[:\s]+([^\n\r]+)/i) || fullText.match(/(\([0-9]\)\.[A-Z]{3}[^\n\r]+)/i);
-  if (routeMatch && routeMatch[1]) {
-    route = routeMatch[1].trim();
-  }
+  const callSign =
+    fullText.match(/Callsign:\s*([A-Z0-9\-]+)/i)?.[1]?.trim() ||
+    fileName.match(/(UNO\d+[A-Z0-9\-]*)/i)?.[1]?.toUpperCase() ||
+    'UNO132H';
 
-  // Extract aircraft
-  let aircraft = 'BEECH-1900D';
-  const airMatch = fullText.match(/Aircraft[:\s]+([^\n\r]+)/i);
-  if (airMatch && airMatch[1]) aircraft = airMatch[1].trim();
+  const operatorName =
+    fullText.match(/Operated\s+By\s+([^\n\r]+)/i)?.[1]?.trim() ||
+    'Air-Tec YEMEN / UNHAS';
 
-  // Extract passengers
-  const beneficiaries: MofaBeneficiary[] = [];
-  
+  const reportPrintedDate = fullText.match(/Report\s+Printed\s+Date:\s*([^\n\r]+?)(?=\s+Page|\n|$)/i)?.[1]?.trim();
+
+  // Extract flight sectors / legs
+  const legsMap = new Map<string, MofaFlightLeg>();
   for (const line of lines) {
-    // Looking for passenger rows, e.g.:
-    // SERBO/LEDA W Philippines P2470930D MSFB OCB-YE110 PM012/261026 SSTF Project FIN/HR Manager 1
-    // or MARCOU/ALEXANDRE M France 21FV06145 MSFB ...
-    const match = line.match(/^([A-Z\/\s\-]{3,40})\s+([MW])\s+([A-Za-z\u0600-\u06FF]{3,20})\s+([A-Z0-9]{6,12})\s+([A-Z]{3,8})\s+([A-Z0-9\-]+)?/i);
-    if (match) {
-      const rawName = match[1].trim();
-      const gender = match[2].toUpperCase() === 'W' ? 'أنثى' : 'ذكر';
-      const nationality = match[3].trim();
-      const passportNumber = match[4].trim();
-      const org = match[5].trim();
-      
-      // Split name if format SURNAME/FIRSTNAME
-      let fullNameEn = rawName;
-      let fullName = rawName;
-      if (rawName.includes('/')) {
-        const [last, first] = rawName.split('/');
-        fullNameEn = `${first} ${last}`.trim();
-        fullName = `${first} ${last}`.trim();
+    const legMatch = line.match(
+      /^([A-Za-z'\-\s]+-->\s*[A-Za-z'\-\s]+(?:\([A-Z0-9.\-]+\))?)\s+UTC:\s*ETD:\s*(\d{1,2}:\d{2})\s+ETA:\s*(\d{1,2}:\d{2})\s+Local\s+time:\s*ETD:\s*(\d{1,2}:\d{2})\s+ETA:\s*(\d{1,2}:\d{2})\s*(.*)$/i
+    );
+    if (legMatch) {
+      const legName = legMatch[1].replace(/\s+/g, ' ').trim();
+      const tail = legMatch[6] || '';
+      const paxOn = tail.match(/Pax\s+on\s+at\s+[^:]+:\s*(\d+)/i)?.[1];
+      const paxOff = tail.match(/Pax\s+off\s+at\s+[^:]+:\s*(\d+)/i)?.[1];
+      const totalPax = tail.match(/Total\s+pax\s+on\s+sector:\s*(\d+)/i)?.[1];
+      const freightOn = tail.match(/Freight\s*\(kgs\)\s+on\s+at\s+[^:]+:\s*(\d+)/i)?.[1];
+      const freightOff = tail.match(/Freight\s*\(kgs\)\s+off\s+at\s+[^:]+:\s*(\d+)/i)?.[1];
+      const totalFreight = tail.match(/Total\s+freight\s*\(kgs\)\s+on\s+sector:\s*(\d+)/i)?.[1];
+
+      if (!legsMap.has(legName)) {
+        legsMap.set(legName, {
+          legName,
+          etdUtc: legMatch[2],
+          etaUtc: legMatch[3],
+          etdLocal: legMatch[4],
+          etaLocal: legMatch[5],
+          paxOn: paxOn !== undefined ? parseInt(paxOn, 10) : undefined,
+          paxOff: paxOff !== undefined ? parseInt(paxOff, 10) : undefined,
+          totalPax: totalPax !== undefined ? parseInt(totalPax, 10) : undefined,
+          freightOnKg: freightOn !== undefined ? parseInt(freightOn, 10) : undefined,
+          freightOffKg: freightOff !== undefined ? parseInt(freightOff, 10) : undefined,
+          totalFreightKg: totalFreight !== undefined ? parseInt(totalFreight, 10) : undefined
+        });
+      }
+    }
+  }
+  const legs = Array.from(legsMap.values());
+  const route =
+    legs.length > 0
+      ? legs.map(l => l.legName.replace(/\([^)]*\)/g, '').trim()).join(' | ')
+      : 'Djibouti --> ADEN --> SANAA';
+
+  const beneficiaries: MofaBeneficiary[] = [];
+  const cargoItems: MofaCargoItem[] = [];
+
+  // Reconstruct wrapped rows before parsing
+  let currentSector = '';
+  let inTable = false;
+  const paxRowRegex =
+    /^(\d{1,3})\s+(.+?)\s+(\d{7,9})\s+(.+?)\s+(\d{6,8})\s+([A-Za-z\s,.\-']+?)\s+((?:UNLP|EU\s*LP|LP|NP)#\s*[A-Z0-9\-]+)\s+(.+)$/i;
+  const freightRowRegex =
+    /^(\d{1,3})\s+(.+?)\s+(\d{7,9})\s+(.+?)\s+(\d{6,8})\s+(\d+(?:\.\d+)?)\s+(\d+)\s+([A-Za-z'\-]+)\s+([A-Za-z'\-]+)(?:\s+(.*))?$/i;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = toWesternDigits(lines[i]).trim();
+    if (!line) continue;
+
+    if (/^(?:Page|Report\s+Printed\s+Date:)/i.test(line)) {
+      inTable = false;
+      continue;
+    }
+
+    const sectorHeader = line.match(/^([A-Za-z'\-\s]+-->\s*[A-Za-z'\-\s]+(?:\([A-Z0-9.\-]+\))?)/i);
+    if (sectorHeader && /UTC:|ETD:/i.test(line)) {
+      currentSector = sectorHeader[1].replace(/\s+/g, ' ').trim();
+      continue;
+    }
+    const secLabel = line.match(/^(?:Passengers|Freight)\s+([A-Z\-\/]+)$/i);
+    if (secLabel) {
+      currentSector = secLabel[1].trim();
+      continue;
+    }
+
+    if (/^No\s+Pax\s+Name\s+Book\s+No/i.test(line) || /^No\s+Item\s+Book\s+No/i.test(line)) {
+      inTable = true;
+      continue;
+    }
+
+    if (!inTable) continue;
+
+    if (isUnhasFreight) {
+      const fm = line.match(freightRowRegex);
+      if (fm) {
+        const tail = (fm[10] || '').trim();
+        const awbMatch = tail.match(/(AWB#\s*[0-9\-\s]+)/i);
+        cargoItems.push({
+          id: `cargo-${generateId()}`,
+          routing: currentSector || `${fm[8]} --> ${fm[9]}`,
+          description: fm[2].trim(),
+          bookNumber: fm[3].trim(),
+          agency: fm[4].trim(),
+          accountNumber: fm[5].trim(),
+          weightKg: parseFloat(fm[6]),
+          packsCount: parseInt(fm[7], 10),
+          startPoint: fm[8].trim(),
+          endPoint: fm[9].trim(),
+          awbNumber: awbMatch ? awbMatch[1].replace(/\s+/g, ' ').trim() : undefined,
+          remark: tail || undefined
+        });
+      }
+      continue;
+    }
+
+    // Passenger manifest row
+    const pm = line.match(paxRowRegex);
+    if (pm) {
+      const rawPaxName = pm[2].trim();
+      let gender: 'ذكر' | 'أنثى' | undefined;
+      if (/\b(?:Ms|Mrs|Miss)\b\.?$/i.test(rawPaxName)) gender = 'أنثى';
+      else if (/\bMr\b\.?$/i.test(rawPaxName)) gender = 'ذكر';
+
+      const nameRes = extractAndValidatePersonName(rawPaxName, { allowEnglish: true, requireTwoWords: true });
+      const { passportNumber, passportType } = parsePassportAndType(pm[7]);
+
+      if (!nameRes.isValid || !isValidPassportOrDocNumber(passportNumber)) {
+        continue;
       }
 
-      // Role extraction
-      let profession = `طاقم بعثة ${org}`;
-      const afterPassport = line.substring(line.indexOf(passportNumber) + passportNumber.length);
-      const roleMatch = afterPassport.match(/(Project [A-Za-z\/ ]+|Coordinator|Manager|PMR|SURGEON|Midwife|Specialist|Doctor|ER Doctor|Physiotherapy|MAM|HoE|Dep\. FC|Administrator)[^0-9]*/i);
-      if (roleMatch && roleMatch[0]) {
-        profession = roleMatch[0].replace(/SSTF|PM[0-9\/]+/g, '').trim();
+      const bookNo = pm[3].trim();
+      let agencyName = pm[4].trim();
+      const accountNo = pm[5].trim();
+      const nationality = pm[6].trim();
+      const tail = pm[8].trim();
+
+      // Parse Start, End, Comment from tail (e.g. "Djibouti SANAA VISA/ EXPERT")
+      const placesRegex = /^(Djibouti|SANAA|ADEN|NAIROBI|AMBOULI|JIB|SAH|ADE)\s+(Djibouti|SANAA|ADEN|NAIROBI|AMBOULI|JIB|SAH|ADE)(?:\s+(.*))?$/i;
+      const tailMatch = tail.match(placesRegex);
+      const startPoint = tailMatch ? tailMatch[1] : tail.split(/\s+/)[0] || '';
+      const endPoint = tailMatch ? tailMatch[2] : tail.split(/\s+/)[1] || '';
+      let comment = tailMatch ? (tailMatch[3] || '').trim() : tail.split(/\s+/).slice(2).join(' ').trim();
+
+      // Absorb wrapped continuation lines (e.g. "Microfinance Foundation", "Secretary general", "Resilience & Livelihoods", "DIRECTOR", "DEPARTMENT")
+      while (i + 1 < lines.length) {
+        const nextLine = toWesternDigits(lines[i + 1]).trim();
+        if (
+          !nextLine ||
+          /^\d{1,3}\s+/.test(nextLine) ||
+          /^(?:Passengers|Freight|Page|Report\s+Printed|No\s+)/i.test(nextLine) ||
+          /UTC:|ETD:|-->/.test(nextLine)
+        ) {
+          break;
+        }
+        if (/Microfinance\s+Foundation/i.test(nextLine) && /and$/i.test(agencyName)) {
+          agencyName = `${agencyName} ${nextLine}`.trim();
+        } else {
+          comment = comment ? `${comment} ${nextLine}`.trim() : nextLine;
+        }
+        i++;
       }
+
+      const clearanceNote = extractClearanceFromComment(comment);
+      const cleanProfession = comment
+        .replace(/^(?:VISA|RES(?:IDENCY)?)\s*\/\s*/i, '')
+        .replace(/\s*-\s*Visa$/i, '')
+        .trim() || `موظف ${agencyName}`;
 
       beneficiaries.push({
         id: `pax-${generateId()}`,
-        fullName,
-        fullNameEn,
+        fullName: nameRes.fullName,
+        fullNameEn: nameRes.fullName,
         passportNumber,
-        passportType: 'عادي',
+        passportType,
         nationality,
         gender,
-        profession,
-        workLocation: 'مشاريع المنظمات الإنسانية باليمن',
-        missionDuration: 'رحلة إغاثية / مهام ميدانية'
+        profession: cleanProfession,
+        workLocation: `${startPoint} -> ${endPoint}`.trim(),
+        missionDuration: 'رحلة طيران UNHAS / Air-Tec',
+        bookingNumber: bookNo,
+        accountNumber: accountNo,
+        agencyName,
+        sectorRoute: currentSector || `${startPoint} --> ${endPoint}`,
+        startPoint,
+        endPoint,
+        comment: comment || undefined,
+        clearanceNote
       });
     }
   }
 
+  const totalCargoKg = cargoItems.reduce((sum, item) => sum + (item.weightKg || 0), 0);
+  const totalPacks = cargoItems.reduce((sum, item) => sum + (item.packsCount || 0), 0);
   const now = new Date().toISOString();
+
+  const requestType: MofaVisaRequest['requestType'] = isUnhasFreight
+    ? 'مانيفست شحن جوي (بضائع)'
+    : 'مانيفست رحلة طيران';
+
   const request: MofaVisaRequest = {
-    id: `mofa-fl-${Date.now()}`,
-    memoNumber: `MANIF-${fileName.slice(0, 16)}`,
+    id: `mofa-unhas-${Date.now()}`,
+    memoNumber: `${callSign}-${flightDate}`,
     memoDate: flightDate,
-    organization: 'منظمة أطباء بلا حدود - قطاع الطيران الإنساني (MSF Aviation)',
-    organizationType: 'منظمة دولية (INGO)',
-    requestType: 'مانيفست رحلة طيران',
-    beneficiaries: beneficiaries.length > 0 ? beneficiaries : [
-      {
-        id: 'pax-def',
-        fullName: 'طاقم الرحلة والخبراء الدوليين',
-        passportNumber: 'PASS-FLIGHT-01',
-        passportType: 'عادي',
-        nationality: 'جنسيات متعددة',
-        profession: 'فرق طبية وإغاثية'
-      }
-    ],
+    organization: operatorName.includes('Air-Tec') ? 'الأمم المتحدة (UNHAS) — تشغيل Air-Tec YEMEN' : operatorName,
+    organizationType: 'وكالة أمم متحدة (UN)',
+    requestType,
+    beneficiaries,
     flightDetails: {
-      aircraftType: aircraft,
-      callSign: 'MSF1',
+      operatorName,
+      aircraftType,
+      aircraftRegistration,
+      callSign,
       flightDate,
       route,
-      totalPassengers: beneficiaries.length
+      reportPrintedDate,
+      totalPassengers: beneficiaries.length,
+      totalPacks: totalPacks || undefined,
+      totalCargoKg: totalCargoKg || undefined,
+      legs,
+      cargoItems: cargoItems.length > 0 ? cargoItems : undefined
     },
-    mofaDirective: 'تسهيل وصول ومغادرة طاقم البعثات الطبية الإنسانية والكوادر الجراحية بمطاري عدن وصنعاء الدوليين',
+    mofaDirective: isUnhasFreight
+      ? `تصريح ومطابقة شحنة بضائع جوية على رحلة الأمم المتحدة (${callSign}) عبر ${operatorName} — إجمالي ${totalPacks} طرد بوزن ${totalCargoKg} كجم.`
+      : `تسهيل وصول ومغادرة ركاب وكوادر الأمم المتحدة والمنظمات الإنسانية على رحلة (${callSign}) عبر ${operatorName}.`,
     approvalStatus: 'معتمد رسمياً',
     securityClearanceStatus: 'معتمد',
     sourceFileName: fileName,
-    attachedDocuments: ['جدول ركاب الطائرة (Flight Manifest)', 'تصريح الطيران الإنساني'],
-    additionalInfo: `تم استخراج ${beneficiaries.length} مسافر وخبير إنساني من جدول الرحلة الجوية.`,
+    attachedDocuments: [
+      isUnhasFreight ? 'كشف الشحن الجوي (UN Freight Manifest)' : 'كشف ركاب الطائرة (UN Passenger Manifest)',
+      `طائرة ${aircraftRegistration} (${aircraftType})`
+    ],
+    additionalInfo: isUnhasFreight
+      ? `تم استخراج ${cargoItems.length} شحنة بضائع (${totalPacks} طرد / ${totalCargoKg} كجم) عبر ${legs.length} قطاع طيران.`
+      : `تم استخراج ${beneficiaries.length} راكباً من رحلة ${callSign} عبر ${legs.length} قطاعات طيران.`,
     createdAt: now,
     updatedAt: now
   };
 
   return {
     docType: 'flight_manifest',
-    docTypeLabel: 'مانيفست رحلة طيران إنساني (MSF / UN)',
+    docTypeLabel: isUnhasFreight
+      ? `مانيفست شحن جوي أممي (${callSign})`
+      : `مانيفست ركاب رحلة أممية (${callSign})`,
     request,
-    confidence: 0.95,
-    extractedTextSample: fullText.slice(0, 300),
+    confidence: 0.97,
+    extractedTextSample: fullText.slice(0, 350),
+    pagesCount: 1
+  };
+}
+
+/**
+ * 2. تحليل مانيفست رحلات الطيران التابعة للمنظمات (MSF / UNHAS Passenger & Freight Manifests)
+ */
+function parseFlightManifest(fullText: string, lines: string[], fileName: string): MofaParsedResult | null {
+  // أولاً: فحص قوالب UNHAS / Air-Tec YEMEN للركاب أو الشحن الجوي
+  const unhasRes = parseUnhasAirTecManifest(fullText, lines, fileName);
+  if (unhasRes) return unhasRes;
+
+  const isMsfFlight = /MSF\s*FLIGHT\s*MANIFEST|Pax\s*Manifest|Freight\s*Manifest|BEECH-1900D|4\.1\.01/i.test(fullText);
+  if (!isMsfFlight) return null;
+
+  const flightDate = parseManifestDateToIso(fullText);
+  const rawRouteMatch =
+    fullText.match(/ROUTE[^\n\r]*?(\([0-9]\)\.[A-Z]{3}[^\n\r]+)/i)?.[1] ||
+    fullText.match(/(\([0-9]\)\.[A-Z]{3}\s*-\s*\([0-9]\)\.[A-Z]{3}[^\n\r]*)/i)?.[1] ||
+    '';
+  const route =
+    rawRouteMatch.replace(/\s*Call\s*Sign.*$/i, '').trim() ||
+    'جيبوتي (JIB) - عدن (ADE) - صنعاء (SAH) - جيبوتي (JIB)';
+
+  const aircraftRaw =
+    fullText.match(/BEECH-[A-Z0-9\-]+/i)?.[0]?.trim() ||
+    fullText.match(/Aircraft[:\s]+([^\n\r]+)/i)?.[1]?.trim() ||
+    'BEECH-1900D-3BNBZ';
+  const regMatch = fullText.match(/\b(3B-[A-Z0-9]+|ZS-[A-Z0-9]+)\b/i);
+  const aircraftRegistration = regMatch ? regMatch[1].toUpperCase() : '3B-NBZ';
+  const callSign = fullText.match(/\b(MSF\d+|UNO\d+[A-Z0-9\-]*)\b/i)?.[1]?.toUpperCase() || 'MSF1';
+  const flightType = /\bRegular\b/i.test(fullText) ? 'Regular' : /\bCharter\b/i.test(fullText) ? 'Charter' : undefined;
+  const pilotCrew = fullText.match(/CAPT\.\s*\/\s*FO\s*[A-Za-z]+/i)?.[0]?.trim();
+
+  // Load Overview numbers
+  const maxPaxOnBoard = parseInt(fullText.match(/Max\s+Pax\s+on\s+Board:\s*(\d+)/i)?.[1] || '', 10) || undefined;
+  const maxPaxLoadKg = parseFloat(fullText.match(/Max\s+Paxload\s+on\s+Board:\s*([\d.]+)\s*kg/i)?.[1] || '') || undefined;
+  const totalPaxOnTrip = parseInt(fullText.match(/Total\s+Pax\s+on\s+Trip:\s*(\d+)/i)?.[1] || '', 10) || undefined;
+  const maxPacksOnBoard = parseInt(fullText.match(/Max\s+Packs\s+on\s+Board:\s*(\d+)/i)?.[1] || '', 10) || undefined;
+  const maxCargoLoadKg = parseFloat(fullText.match(/Max\s+Cargoload\s+on\s+Board:\s*([\d.]+)\s*kg/i)?.[1] || '') || undefined;
+  const totalPacksOverview = parseInt(fullText.match(/Total\s+Packs\s+on\s+Trip:\s*(\d+)/i)?.[1] || '', 10) || undefined;
+  const totalCargoOverview = parseFloat(fullText.match(/Total\s+Cargoload\s+on\s+Trip:\s*([\d.]+)\s*kg/i)?.[1] || '') || undefined;
+
+  // Schedule Legs
+  const legs: MofaFlightLeg[] = [];
+  for (const line of lines) {
+    const legM = line.match(
+      /^(\(\d\)\.[A-Z]{3}\s*-\s*\(\d\)\.[A-Z]{3}\s*\([^)]+\))\s+(\d{1,2}:\d{2})\s+(\d{1,2}:\d{2})\s+(\d{1,2}:\d{2})\s+(\d{1,2}:\d{2})\s+(\d{1,2}:\d{2})\s+(\d{1,2}:\d{2})\s+(.+)$/i
+    );
+    if (legM) {
+      const rest = legM[8];
+      const fuelLit = rest.match(/(\d+)\s*l\b/i)?.[1];
+      const refuel = rest.match(/(\d+\s*l\s+in\s+truck|no\s+refueling)/i)?.[1];
+      const airportStop = rest.split(/\s+(?:no\s+refueling|\d+\s*l\s+in\s+truck)/i)[0]?.trim();
+      legs.push({
+        legName: legM[1].trim(),
+        flightTime: legM[2],
+        etdLocal: legM[3],
+        etaLocal: legM[4],
+        stopTime: legM[5],
+        etdUtc: legM[6],
+        etaUtc: legM[7],
+        airportStop: airportStop || undefined,
+        refuelingNote: refuel || undefined,
+        fuelLiters: fuelLit ? parseInt(fuelLit, 10) : undefined
+      });
+    }
+  }
+  const totalFuelLiters = legs.reduce((s, l) => s + (l.fuelLiters || 0), 0) || undefined;
+
+  // Passengers & Freight parsing
+  const beneficiaries: MofaBeneficiary[] = [];
+  const cargoItems: MofaCargoItem[] = [];
+  let section: 'none' | 'pax' | 'freight' = 'none';
+  let currentSectorRoute = '';
+
+  for (const rawLine of lines) {
+    const line = toWesternDigits(rawLine).trim();
+    if (!line) continue;
+
+    if (/^Pax\s+Manifest$/i.test(line)) {
+      section = 'pax';
+      currentSectorRoute = '';
+      continue;
+    }
+    if (/^Freight\s+Manifest$/i.test(line)) {
+      section = 'freight';
+      currentSectorRoute = '';
+      continue;
+    }
+    if (/^Total\s+(?:Pax|Packs)\s*\//i.test(line)) {
+      continue;
+    }
+
+    // Detect sector subheaders like "(1).JIB - (2).SAH 6" or "(3).ADE - (4).JIB 0 dm³ 2 39 kg"
+    const sectorOnly = line.match(/^(\(\d\)\.[A-Z]{3}(?:\s*-\s*\(\d\)\.[A-Z]{3})+)(?:\s+\d|$)/i);
+    if (sectorOnly && !/\bMSF[A-Z]*\b/.test(line)) {
+      currentSectorRoute = sectorOnly[1].replace(/\s+/g, ' ').trim();
+      continue;
+    }
+
+    if (section === 'pax') {
+      // Right-hand stable anchor: Org (MSF...) + Projet (OC...-YE...) + Pax Id Nr (PM.../...) + tail
+      const rightMatch = line.match(/\s+(MSF[A-Z]*)\s+(OC[A-Z0-9\-]+)\s+(PM\d+\/\d+)\s*(.*)$/i);
+      if (!rightMatch) continue;
+
+      const orgCode = rightMatch[1].toUpperCase();
+      const projectCode = rightMatch[2].toUpperCase();
+      const paxIdNumber = rightMatch[3].toUpperCase();
+      const afterId = (rightMatch[4] || '').replace(/\s+\d+$/, '').trim();
+      const beforeOrg = line.slice(0, rightMatch.index!).trim();
+
+      // Left-hand split: "<SURNAME/GIVEN NAME> <M|W> <Nationality + Passport>"
+      const leftMatch = beforeOrg.match(/^([A-Za-z'\-\s]+?\/[A-Za-z'\-\s]+?)\s+([MW])\s+(.+)$/i);
+      if (!leftMatch) continue;
+
+      const rawSlashName = leftMatch[1].trim();
+      const gender: 'ذكر' | 'أنثى' = leftMatch[2].toUpperCase() === 'W' ? 'أنثى' : 'ذكر';
+      let natAndPass = leftMatch[3].trim();
+
+      // Handle glued nationality + passport e.g. "Tanzania, United Republic OfTAE056057"
+      natAndPass = natAndPass.replace(/([a-z])([A-Z]{1,4}\d{5,12})$/, '$1 $2');
+      const natPassMatch = natAndPass.match(/^(.+?)\s+([A-Z]{0,4}\d{5,12}[A-Z0-9]{0,3})$/i);
+      if (!natPassMatch) continue;
+
+      const nationality = natPassMatch[1].replace(/,\s*$/, '').trim();
+      const passportNumber = natPassMatch[2].trim().toUpperCase();
+
+      const [lastPart, firstPart] = rawSlashName.split('/');
+      const reorderedName = `${(firstPart || '').trim()} ${(lastPart || '').trim()}`.replace(/\s+/g, ' ').trim();
+      const nameValidation = extractAndValidatePersonName(reorderedName, {
+        allowEnglish: true,
+        requireTwoWords: true
+      });
+      if (!nameValidation.isValid || !isValidPassportOrDocNumber(passportNumber)) continue;
+
+      // Split Remark / Pax Category / Pax Sub Category from afterId
+      let remark = '';
+      let paxCategory = '';
+      let paxSubCategory = afterId;
+      const catMatch = afterId.match(/^(.*?)\b(SSTF|EXPAT|NAT|INTL|STAFF)\b\s*(.*)$/i);
+      if (catMatch) {
+        remark = catMatch[1].trim();
+        paxCategory = catMatch[2].toUpperCase();
+        paxSubCategory = catMatch[3].trim();
+      }
+
+      beneficiaries.push({
+        id: `pax-${generateId()}`,
+        fullName: nameValidation.fullName,
+        fullNameEn: nameValidation.fullName,
+        passportNumber,
+        passportType: 'عادي',
+        nationality,
+        gender,
+        profession: paxSubCategory || `طاقم بعثة ${orgCode}`,
+        workLocation: currentSectorRoute || 'مشاريع المنظمات الإنسانية باليمن',
+        missionDuration: 'رحلة إغاثية / مهام ميدانية',
+        orgCode,
+        agencyName: orgCode,
+        projectCode,
+        paxIdNumber,
+        paxCategory: paxCategory || undefined,
+        paxSubCategory: paxSubCategory || undefined,
+        sectorRoute: currentSectorRoute || undefined,
+        remark: remark || undefined
+      });
+    } else if (section === 'freight') {
+      // Skip duplicate summary rows ending in Total (which lack CMxx/xxxxxx shipping nr)
+      if (/\bTotal\b/i.test(line) && !/CM\d+\/\d+/i.test(line)) continue;
+      const cargoMatch = line.match(
+        /^(.+?)\s+(na|[0-9.]+)\s+(MSF[A-Z]*)\s+(CM\d+\/\d+)\s*(.*?)\s+(\d+(?:\.\d+)?\s*dm³?)\s+(\d+)\s+(\d+(?:\.\d+)?)\s*kg$/i
+      );
+      if (cargoMatch) {
+        const desc = cargoMatch[1].trim();
+        const awbMatch = desc.match(/AWB\s*([0-9\-\s]{6,20})/i);
+        cargoItems.push({
+          id: `cargo-${generateId()}`,
+          routing: currentSectorRoute || route,
+          description: desc,
+          unClass: cargoMatch[2].toLowerCase() === 'na' ? undefined : cargoMatch[2],
+          org: cargoMatch[3].toUpperCase(),
+          agency: cargoMatch[3].toUpperCase(),
+          shippingNumber: cargoMatch[4].toUpperCase(),
+          awbNumber: awbMatch ? awbMatch[1].trim() : undefined,
+          remark: cargoMatch[5].trim() || undefined,
+          volumeDm3: cargoMatch[6].trim(),
+          packsCount: parseInt(cargoMatch[7], 10),
+          weightKg: parseFloat(cargoMatch[8])
+        });
+      }
+    }
+  }
+
+  const totalCargoKg = totalCargoOverview || cargoItems.reduce((s, c) => s + (c.weightKg || 0), 0) || undefined;
+  const totalPacks = totalPacksOverview || cargoItems.reduce((s, c) => s + (c.packsCount || 0), 0) || undefined;
+  const requestType: MofaVisaRequest['requestType'] =
+    cargoItems.length > 0 && beneficiaries.length > 0
+      ? 'مانيفست رحلة وشحن جوي'
+      : cargoItems.length > 0
+      ? 'مانيفست شحن جوي (بضائع)'
+      : 'مانيفست رحلة طيران';
+
+  const now = new Date().toISOString();
+  const request: MofaVisaRequest = {
+    id: `mofa-fl-${Date.now()}`,
+    memoNumber: `MANIF-${callSign}-${flightDate}`,
+    memoDate: flightDate,
+    organization: 'منظمة أطباء بلا حدود - قطاع الطيران الإنساني (MSF Aviation)',
+    organizationType: 'منظمة دولية (INGO)',
+    requestType,
+    beneficiaries,
+    flightDetails: {
+      operatorName: 'MSF Aviation / Airtec',
+      aircraftType: aircraftRaw,
+      aircraftRegistration,
+      callSign,
+      flightType,
+      flightDate,
+      route,
+      pilotCrew,
+      totalPassengers: beneficiaries.length,
+      maxPaxOnBoard,
+      maxPaxLoadKg,
+      totalPaxOnTrip: totalPaxOnTrip || beneficiaries.length,
+      maxPacksOnBoard,
+      maxCargoLoadKg,
+      totalPacks,
+      totalCargoKg,
+      totalFuelLiters,
+      legs: legs.length > 0 ? legs : undefined,
+      cargoItems: cargoItems.length > 0 ? cargoItems : undefined
+    },
+    mofaDirective: 'تسهيل وصول ومغادرة طاقم البعثات الطبية الإنسانية والشحنات الإغاثية بمطاري عدن وصنعاء الدوليين',
+    approvalStatus: 'معتمد رسمياً',
+    securityClearanceStatus: 'معتمد',
+    sourceFileName: fileName,
+    attachedDocuments: [
+      'جدول ركاب الطائرة (Flight Manifest)',
+      ...(cargoItems.length > 0 ? ['كشف الشحن الجوي والمعدات (Freight Manifest)'] : []),
+      'تصريح الطيران الإنساني'
+    ],
+    additionalInfo: `تم استخراج ${beneficiaries.length} مسافر وخبير إنساني${
+      cargoItems.length > 0 ? ` وعدد ${cargoItems.length} شحنة بضائع (${totalPacks || 0} طرد / ${totalCargoKg || 0} كجم)` : ''
+    } من جدول الرحلة الجوية.`,
+    createdAt: now,
+    updatedAt: now
+  };
+
+  return {
+    docType: 'flight_manifest',
+    docTypeLabel:
+      cargoItems.length > 0
+        ? `مانيفست رحلة وشحن جوي (${callSign} — ${beneficiaries.length} راكب / ${cargoItems.length} شحنة)`
+        : `مانيفست رحلة طيران إنساني (${callSign})`,
+    request,
+    confidence: 0.96,
+    extractedTextSample: fullText.slice(0, 350),
     pagesCount: 1
   };
 }
@@ -197,7 +664,8 @@ function parsePassportDispatch(fullText: string, lines: string[], fileName: stri
     const match = line.match(/^(\d{7,9})\s+([\u0600-\u06FF\s]{5,35})\s+(\d+)\s+([\u0600-\u06FF\s]{3,15})/);
     if (match) {
       const pNumber = match[1].trim();
-      const pName = sanitizeExtractedArabicName(match[2]) || match[2].trim();
+      const pName = sanitizeExtractedArabicName(match[2], { requireTwoWords: true });
+      if (!pName || !isValidPassportOrDocNumber(pNumber)) continue;
       const reqNum = match[3].trim();
       const visaType = match[4].trim();
 
@@ -225,16 +693,7 @@ function parsePassportDispatch(fullText: string, lines: string[], fileName: stri
     organization: company,
     organizationType: 'شركة نقل وسفريات',
     requestType: 'إرسالية نقل جوازات',
-    beneficiaries: beneficiaries.length > 0 ? beneficiaries : [
-      {
-        id: 'disp-bulk',
-        fullName: `شحنة جوازات سفر معتمدة (${countOfPassports || 'مجمعة'} جواز)`,
-        passportNumber: 'BULK-SHIPMENT',
-        passportType: 'عادي',
-        nationality: 'اليمن',
-        profession: 'معاملات تأشيرات عمل وزيارات عائلية'
-      }
-    ],
+    beneficiaries,
     dispatchDetails: {
       companyName: company,
       driverName,
@@ -286,17 +745,19 @@ function parseMofaMemoText(fullText: string, lines: string[], fileName: string):
     organization = 'مكتب المبعوث الخاص للأمين العام للأمم المتحدة (OSESGY)';
   }
 
-  // Extract Beneficiary
-  let applicantName = 'خبير / موظف دولي';
-  const nameMatch = fullText.match(/(?:الاسم|باسم|السيد\/ة)[\s]*[:：]?[\s\(\)]+([^\n\r\|]{3,40})/i);
+  // Extract Beneficiary (strictly reject non-human words)
+  let applicantName = '';
+  const nameMatch = fullText.match(/(?:الاسم|باسم|السيد\/ة)[\s]*[:：]?[\s\(\)]+([^\n\r\|]{3,45})/i);
   if (nameMatch && nameMatch[1]) {
-    const cleanedCandidate = sanitizeExtractedArabicName(nameMatch[1]) || nameMatch[1].replace(/[()]/g, '').trim();
-    if (cleanedCandidate.length >= 3) applicantName = cleanedCandidate;
+    const cleanedCandidate = extractAndValidatePersonName(nameMatch[1], { allowEnglish: true, requireTwoWords: true });
+    if (cleanedCandidate.isValid) applicantName = cleanedCandidate.fullName;
   }
 
-  let passportNumber = 'غير محدد';
-  const passMatch = fullText.match(/(?:رقم الجواز|الجواز|رقم الوثيقة)[\s:：]+([A-Z0-9]{6,12})/i);
-  if (passMatch && passMatch[1]) passportNumber = passMatch[1].trim();
+  let passportNumber = '';
+  const passMatch = fullText.match(/(?:رقم الجواز|الجواز|رقم الوثيقة)[\s:：]+([A-Z0-9]{5,14})/i);
+  if (passMatch && passMatch[1] && isValidPassportOrDocNumber(passMatch[1])) {
+    passportNumber = passMatch[1].trim().toUpperCase();
+  }
 
   let nationality = 'أجنبي';
   const natMatch = fullText.match(/(?:الجنسية)[\s:：]+([^\n\r\|]{3,25})/i);
@@ -310,6 +771,22 @@ function parseMofaMemoText(fullText: string, lines: string[], fileName: string):
   const durMatch = fullText.match(/(?:الفترة|المدة|لمدة)[\s:：]+([^\n\r\|]{3,30})/i);
   if (durMatch && durMatch[1]) duration = durMatch[1].trim();
 
+  const beneficiaries: MofaBeneficiary[] =
+    applicantName && passportNumber
+      ? [
+          {
+            id: `ben-${generateId()}`,
+            fullName: applicantName,
+            passportNumber,
+            passportType: passportNumber.startsWith('S') ? 'جواز مرور الاتحاد الأوروبي (EU LP)' : 'عادي',
+            nationality,
+            profession,
+            missionDuration: duration,
+            workLocation: 'مكاتب ومشاريع البعثة بالجمهورية اليمنية'
+          }
+        ]
+      : [];
+
   const now = new Date().toISOString();
   const request: MofaVisaRequest = {
     id: `mofa-${Date.now()}`,
@@ -318,18 +795,7 @@ function parseMofaMemoText(fullText: string, lines: string[], fileName: string):
     organization,
     organizationType: organization.includes('الاتحاد') ? 'بعثة دبلوماسية' : 'منظمة دولية (INGO)',
     requestType: fullText.includes('إقامة') ? 'منح إقامة' : 'طلب تأشيرة دخول',
-    beneficiaries: [
-      {
-        id: `ben-${generateId()}`,
-        fullName: applicantName,
-        passportNumber,
-        passportType: passportNumber.startsWith('S') ? 'جواز مرور الاتحاد الأوروبي (EU LP)' : 'عادي',
-        nationality,
-        profession,
-        missionDuration: duration,
-        workLocation: 'مكاتب ومشاريع البعثة بالجمهورية اليمنية'
-      }
-    ],
+    beneficiaries,
     mofaDirective: 'للاطلاع وعمل اللازم وفق النظام والقانون والترتيبات والموافقة الأمنية والتنسيق مع الجهات المختصة',
     approvalStatus: 'معتمد رسمياً',
     securityClearanceStatus: 'معتمد',
@@ -708,16 +1174,7 @@ export async function parseMofaDocument(
         organization: 'شركة قوافل للنقل البري',
         organizationType: 'شركة نقل وسفريات',
         requestType: 'إرسالية نقل جوازات',
-        beneficiaries: [
-          {
-            id: 'qw-01',
-            fullName: 'شحنة جوازات المغتربين والعمالة اليمنية (1629 وثيقة سفر)',
-            passportNumber: 'BULK-1629',
-            passportType: 'عادي',
-            nationality: 'اليمن',
-            profession: 'جوازات مغتربين وعمالة واصلة من السفارة السعودية'
-          }
-        ],
+        beneficiaries: [],
         dispatchDetails: {
           companyName: 'شركة قوافل للنقل',
           driverName: 'مسعود إبراهيم مسعود الحاج (المساعد)',
@@ -754,16 +1211,7 @@ export async function parseMofaDocument(
       organization: 'جهة معتمدة لدى وزارة الخارجية',
       organizationType: 'منظمة دولية (INGO)',
       requestType: 'طلب تأشيرة دخول',
-      beneficiaries: [
-        {
-          id: `ben-gen-${generateId()}`,
-          fullName: 'مستفيد / خبير دولي',
-          passportNumber: 'PASS-AUTO',
-          passportType: 'عادي',
-          nationality: 'أجنبي',
-          profession: 'مهمة إنسانية / تنموية'
-        }
-      ],
+      beneficiaries: [],
       mofaDirective: 'للاطلاع وعمل اللازم وفق النظام والقانون والموافقة الأمنية',
       approvalStatus: 'معتمد رسمياً',
       securityClearanceStatus: 'معتمد',

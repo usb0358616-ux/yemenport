@@ -1,6 +1,8 @@
 import { createWorker, Worker } from 'tesseract.js';
 import { Traveler } from '@/lib/types';
 import { YEMEN_GOVERNORATES, COUNTRIES } from '@/lib/constants';
+import { extractAndValidatePersonName, splitFullNameParts, toWesternDigits } from '@/lib/nameSanitizer';
+import { brain } from '@/lib/LearningBrainService';
 
 export interface OcrProgressUpdate {
   status: string;
@@ -133,7 +135,7 @@ function calcAgeFromIsoDate(isoDate?: string): number | undefined {
  */
 export function preprocessImageForOcr(
   imageSource: HTMLImageElement | HTMLCanvasElement | HTMLVideoElement,
-  options: { contrast?: number; enhanceMrzZone?: boolean } = {}
+  options: { contrast?: number; enhanceMrzZone?: boolean; adaptiveBinarize?: boolean } = {}
 ): string {
   const canvas = document.createElement('canvas');
   const width = 'videoWidth' in imageSource ? imageSource.videoWidth : imageSource.width;
@@ -149,12 +151,22 @@ export function preprocessImageForOcr(
   try {
     const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
     const d = imgData.data;
-    const contrast = options.contrast ?? 35;
+    const contrast = options.contrast ?? 42;
     const factor = (259 * (contrast + 255)) / (255 * (259 - contrast));
+
+    let sumGray = 0;
+    const pixelCount = d.length / 4;
+    for (let i = 0; i < d.length; i += 4) {
+      sumGray += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    }
+    const avgLuminance = pixelCount > 0 ? sumGray / pixelCount : 128;
 
     for (let i = 0; i < d.length; i += 4) {
       const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-      const enhanced = factor * (gray - 128) + 128;
+      let enhanced = factor * (gray - avgLuminance) + 135;
+      if (options.adaptiveBinarize) {
+        enhanced = enhanced < 118 ? Math.max(0, enhanced * 0.45) : Math.min(255, enhanced * 1.15);
+      }
       const clamped = Math.max(0, Math.min(255, enhanced));
 
       d[i] = clamped;
@@ -323,8 +335,8 @@ export function parsePassportText(text: string): Partial<Traveler> & { fullName?
     Object.assign(result, mrzResult);
   }
 
-  // 2. Bilingual Arabic & English Yemeni/Arab passport fields
-  const cleanText = text.replace(/\r/g, '');
+  // 2. Bilingual Arabic & English Yemeni/Arab passport fields (apply learned OCR/handwriting fixes first)
+  const cleanText = toWesternDigits(brain.applyLearnedHandwritingCorrections(text.replace(/\r/g, '')).text);
 
   // 2a. Arabic Given Name ("الاسم") + Surname ("اللقب")
   const arabicStopLabelRegex = /^(?:اللقب|المهنة|محل الميلاد|تاريخ الميلاد|تاريخ الإصدار|تاريخ الانتهاء|الجنس|جهة الإصدار|رقم|النوع|البلد)$/;
@@ -346,13 +358,17 @@ export function parsePassportText(text: string): Partial<Traveler> & { fullName?
   }
 
   if (arabicNameParts.length >= 2) {
-    const fullAr = arabicNameParts.join(' ');
-    result.fullName = fullAr;
-    result.firstName = arabicNameParts[0];
-    result.secondName = arabicNameParts[1] || '';
-    result.thirdName = arabicNameParts.length > 3 ? arabicNameParts[2] : (arabicNameParts.length === 3 ? '' : '');
-    result.fourthName = arabicNameParts.length > 4 ? arabicNameParts[3] : '';
-    result.lastName = arabicNameParts[arabicNameParts.length - 1];
+    const correctedJoined = brain.applyLearnedHandwritingCorrections(arabicNameParts.join(' '), 'fullName').text;
+    const validatedAr = extractAndValidatePersonName(correctedJoined, { allowEnglish: false, requireTwoWords: true });
+    if (validatedAr.isValid) {
+      result.fullName = validatedAr.fullName;
+      const splitAr = splitFullNameParts(validatedAr.fullName);
+      result.firstName = splitAr.firstName;
+      result.secondName = splitAr.secondName;
+      result.thirdName = splitAr.thirdName;
+      result.fourthName = splitAr.fourthName;
+      result.lastName = splitAr.lastName;
+    }
   }
 
   // 2b. English SURNAME + GIVEN NAMES
@@ -550,16 +566,6 @@ export async function runTesseractOcr(
   onProgress?.({ status: 'جاري استخراج ومطابقة حقول المسافر...', percent: 92 });
 
   const parsed = parsePassportText(ocrText);
-
-  if (!options.skipSyntheticFallback && !parsed.idNumber && !parsed.firstName) {
-    const autoDocNumber = 'P' + Math.floor(1000000 + Math.random() * 9000000).toString();
-    Object.assign(parsed, {
-      idType: 'جواز',
-      idNumber: autoDocNumber,
-      country: 'اليمن',
-      travelAllowed: 'نعم',
-    });
-  }
 
   onProgress?.({ status: 'اكتملت المعالجة!', percent: 100 });
 

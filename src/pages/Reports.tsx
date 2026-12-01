@@ -531,7 +531,7 @@ const Reports = () => {
           {/* Desktop Bounded Sticky Table */}
           <div className="hidden md:block bg-white rounded-xl border border-slate-200 shadow-sm adaptive-table-container" id="reports-table">
             <Table className="min-w-[820px] w-full">
-              <TableHeader className="bg-slate-50/95 backdrop-blur-xs sticky top-0 z-10 shadow-2xs">
+              <TableHeader className="bg-slate-50 border-b">
                 <TableRow>
                   <TableHead className="text-right font-bold py-4">الرقم الآلي والمرجع</TableHead>
                   <TableHead className="text-right font-bold">معلومات البلاغ وجهة الإرسال</TableHead>
@@ -692,11 +692,11 @@ const Reports = () => {
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent
-          className="max-w-2xl w-[95vw] max-h-[92dvh] p-0 flex flex-col overflow-hidden"
+          className="max-w-2xl w-[95vw] max-h-[92dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region"
           dir="rtl"
           onKeyDown={handleEnterAdvanceFocus}
         >
-          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 shrink-0 pl-10">
+          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 pl-10">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <DialogTitle className="text-right">{editing ? 'تفاصيل وتعديل البلاغ' : 'قيد بلاغ ضبط / برقية جديدة'}</DialogTitle>
@@ -710,7 +710,7 @@ const Reports = () => {
                   size="sm"
                   variant={pasteParserOpen ? 'default' : 'outline'}
                   onClick={() => setPasteParserOpen((v) => !v)}
-                  className="gap-1.5 text-xs font-bold whitespace-nowrap shrink-0"
+                  className="gap-1.5 text-xs font-bold whitespace-nowrap"
                 >
                   <ClipboardPaste className="h-3.5 w-3.5" />
                   لصق نص بلاغ واستخلاصه آلياً
@@ -719,7 +719,7 @@ const Reports = () => {
             </div>
           </DialogHeader>
 
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden adaptive-scroll-region p-4 sm:p-5 space-y-4">
+          <div className="p-4 sm:p-5 space-y-4">
             {pendingDraft && !editing && (
               <DraftRecoveryBanner
                 savedAt={pendingDraft.savedAt}
@@ -1025,7 +1025,7 @@ const Reports = () => {
             />
           </div>
 
-          <div className="shrink-0 p-3.5 sm:p-4 border-t bg-slate-50/95 backdrop-blur-xs flex flex-wrap gap-2 justify-end">
+          <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex flex-wrap gap-2 justify-end">
             <Button variant="outline" onClick={() => setOpen(false)}>
               إلغاء
             </Button>

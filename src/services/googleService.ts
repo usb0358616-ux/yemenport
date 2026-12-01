@@ -1,30 +1,8 @@
-import { initializeApp } from 'firebase/app';
-import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, User, Auth } from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { signInWithPopup, GoogleAuthProvider, onAuthStateChanged, User } from 'firebase/auth';
+import { auth as authInstance, googleProvider as provider } from '../lib/firebase';
 import { Traveler } from '../lib/types';
 
-// Initialize Firebase App and Auth safely for both online and offline/local execution
-let authInstance: Auth | null = null;
-try {
-  const app = initializeApp(firebaseConfig);
-  authInstance = getAuth(app);
-} catch (err) {
-  console.warn('Firebase Auth initialized in offline-safe degraded mode:', err);
-}
 export const auth = authInstance;
-
-const provider = new GoogleAuthProvider();
-
-// Workspace scopes
-const SCOPES = [
-  'https://www.googleapis.com/auth/drive',
-  'https://www.googleapis.com/auth/drive.file',
-  'https://www.googleapis.com/auth/spreadsheets',
-  'https://www.googleapis.com/auth/forms.body',
-  'https://www.googleapis.com/auth/forms.responses.readonly'
-];
-
-SCOPES.forEach(scope => provider.addScope(scope));
 
 let isSigningIn = false;
 let cachedAccessToken: string | null = null;

@@ -3,16 +3,21 @@ import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Lock, User as UserIcon, ShieldCheck } from 'lucide-react';
+import { Lock, User as UserIcon, ShieldCheck, Cloud } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { authenticateManagedUser, getManagedUsers } from '@/lib/rbac';
+import { useFirebaseSync } from '@/components/FirebaseProvider';
+import { addAuditLog, setCurrentUser } from '@/lib/storage';
+import { BOOTSTRAP_ADMIN_EMAIL } from '@/lib/firebase';
 
 const Login = () => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const navigate = useNavigate();
   const { toast } = useToast();
+  const { signInWithGoogle } = useFirebaseSync();
 
   // Ensure seeded users exist on first visit
   const quickAccounts = getManagedUsers().filter(u => u.status === 'نشط').slice(0, 4);
@@ -41,6 +46,29 @@ const Login = () => {
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
     performLogin(username, password);
+  };
+
+  const handleGoogleCloudLogin = async () => {
+    setIsGoogleLoading(true);
+    try {
+      const fbUser = await signInWithGoogle();
+      if (fbUser) {
+        const isBootstrap = fbUser.email === BOOTSTRAP_ADMIN_EMAIL;
+        setCurrentUser({
+          id: fbUser.uid,
+          username: fbUser.email || fbUser.uid,
+          name: fbUser.displayName || (isBootstrap ? 'مدير النظام الأعلى' : 'ضابط منفذ سحابي'),
+          role: isBootstrap ? 'مدير عام' : 'محقق أول',
+          portOrDepartment: 'المركز الرئيسي - العاصمة صنعاء',
+          status: 'نشط',
+          lastLoginAt: new Date().toISOString()
+        });
+        addAuditLog('تسجيل دخول', 'المصادقة', `دخول ومزامنة سحابية عبر حساب Google (${fbUser.email})`);
+        navigate('/');
+      }
+    } finally {
+      setIsGoogleLoading(false);
+    }
   };
 
   return (
@@ -89,10 +117,21 @@ const Login = () => {
                 className="text-right"
               />
             </div>
-            <Button type="submit" className="w-full py-5 text-base font-bold" disabled={isLoading}>
+            <Button type="submit" className="w-full py-5 text-base font-bold" disabled={isLoading || isGoogleLoading}>
               {isLoading ? 'جاري التحقق وتوثيق الجلسة...' : 'تسجيل الدخول'}
             </Button>
           </form>
+
+          <Button
+            type="button"
+            variant="outline"
+            onClick={handleGoogleCloudLogin}
+            disabled={isLoading || isGoogleLoading}
+            className="w-full py-5 text-sm font-bold gap-2 border-indigo-200 bg-indigo-50/70 text-indigo-900 hover:bg-indigo-100"
+          >
+            <Cloud className="h-4 w-4 text-indigo-600" />
+            {isGoogleLoading ? 'جاري الاتصال بـ Firebase...' : 'الدخول والمزامنة السحابية عبر Google'}
+          </Button>
 
           {quickAccounts.length > 0 && (
             <div className="pt-4 border-t border-slate-200 space-y-2.5">

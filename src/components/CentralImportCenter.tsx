@@ -39,12 +39,26 @@ import { SmartMappingDialog } from './SmartMappingDialog';
 import {
   parseExcelLocally,
   parsePdfLocally,
+  extractStructuredPdfPages,
+  extractPdfReportSummary,
+  renderPdfPagesToImages,
   formatParsedDate,
   sanitizeExtractedArabicName,
   splitFullName
 } from '../lib/localDocumentParser';
+import { extractAndValidatePersonName, isStrictValidPersonRecord, splitFullNameParts } from '../lib/nameSanitizer';
 import { cleanArabicText, normalizeArabic } from '../lib/storage';
-import { parseImageDocument } from '../lib/imageDocumentParser';
+import { useFirebaseSync } from './FirebaseProvider';
+import {
+  parseImageDocument,
+  mergeMultiPagePdfImageResults,
+  ImageExtractionResult,
+  VisaDetailsMeta,
+  AgencyReceiptMeta,
+  MemoDataMeta,
+  HandoverDeclarationMeta,
+  PermitDetailsMeta
+} from '../lib/imageDocumentParser';
 import { parseMofaDocument } from '../lib/mofaDocumentParser';
 import { brain, CustomReaderInstruction } from '../lib/LearningBrainService';
 import { classifyDocumentWithGemini } from '../services/geminiService';
@@ -78,6 +92,7 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
   autoStartAnalysis,
   onConsumeInitialFiles
 }) => {
+  const { firebaseUser, uploadLargeBatch } = useFirebaseSync();
   const [fileList, setFileList] = useState<InsightFileItem[]>([]);
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
   const [isUploadingAndSaving, setIsUploadingAndSaving] = useState(false);
@@ -439,7 +454,15 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
         let forcedReason = '';
         let mofaRequestMeta: any = undefined;
         let seizureMeta: any = undefined;
+        let visaDetailsMeta: VisaDetailsMeta | undefined = undefined;
+        let agencyReceiptMeta: AgencyReceiptMeta | undefined = undefined;
+        let memoDataMeta: MemoDataMeta | undefined = undefined;
+        let handoverDeclarationMeta: HandoverDeclarationMeta | undefined = undefined;
+        let permitDetailsMeta: PermitDetailsMeta | undefined = undefined;
+        let rejectedInvalidCount = 0;
         let sanitizationSummary: InsightFileItem['sanitizationSummary'] = undefined;
+        let isHandwrittenDoc = false;
+        let appliedBrainCorrections: Array<{ from: string; to: string }> = [];
 
         if (item.type === 'excel') {
           updateFile(item.id, { analysisProgress: 20 });
@@ -463,65 +486,152 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
               }
             }
 
-            extractedEntities = {
-              serialNumber: first.serialNumber,
-              fullName: [first.firstName, first.secondName, first.thirdName, first.lastName].filter(Boolean).join(' ') || first.fullName,
-              firstName: first.firstName,
-              secondName: first.secondName,
-              thirdName: first.thirdName,
-              lastName: first.lastName,
-              idNumber: first.idNumber,
-              idType: first.idType,
-              nationality: first.country,
-              birthDate: first.birthDate,
-              phone: first.phone,
-              agency: first.agency,
-              center: first.center,
-              destination: first.destination,
-              visaType: first.visaType,
-              receiveDate: first.receiveDate,
-              exitDate: first.exitDate || first.receiveDate,
-              travelAllowed: first.travelAllowed,
-              status: first.status,
-              returnReason: first.returnReason,
-              vettingResult: first.vettingResult,
-              additionalInfo: first.additionalInfo
-            };
+            extractedEntities = buildKeyEntitiesFromRecord(first);
           }
         } else if (item.type === 'pdf') {
-          updateFile(item.id, { analysisProgress: 35 });
-          const lowerName = item.name.toLowerCase();
-          const looksLikeMofa =
-            forcedCategory === 'visa' ||
-            /manifest|mofa|echo|residencies|additional_pax|ino132h|5200001|ca________r|44a660b9|قوافل|أجياد|مذكرة|تأشيرة|خارجية/.test(
-              lowerName
-            );
+          updateFile(item.id, { analysisProgress: 25 });
+          const pdfBuffer = await item.file.arrayBuffer();
+          const pdfStruct = await extractStructuredPdfPages(pdfBuffer);
+          const normContent = normalizeArabic(`${item.name} ${pdfStruct.docText.slice(0, 3500)}`).toLowerCase();
+          textForClassification = pdfStruct.docText.slice(0, 4000) || item.name;
 
-          if (looksLikeMofa) {
+          const reportSummary = extractPdfReportSummary(pdfStruct.docText, pdfStruct.structuredLines, item.name);
+          const isAgencyHandoverOrDeclaration =
+            /طلب\s*تسليم|اقرار\s*استلام|استلام\s*الجواز|سند\s*قبض|محضر\s*ضبط|نقطه\s*يسلح|شعبه\s*النقل/.test(
+              normContent
+            );
+          const isFlightOrMofaContent =
+            forcedCategory === 'visa' ||
+            (!isAgencyHandoverOrDeclaration &&
+              /flight\s*manifest|pax\s*manifest|passenger\s*manifest|freight\s*manifest|yemen\s+passenger\s+manifest|yemen\s+freight\s+manifest|air[\-\s]?tec|unhas|uno132h|call\s*sign|callsign|beech|osesgy|msf|unhcr|echo|residencies|mofa|وزاره الخارجيه|منظمه دوليه|بعثه دبلوماسيه/.test(
+                normContent
+              ));
+
+          if (reportSummary.isReportDocument && reportSummary.reportRecord && !isFlightOrMofaContent) {
+            const repDep = reportSummary.reportRecord.detectedDepartment;
+            if (repDep === 'permits') {
+              forcedCategory = 'permit';
+              forcedReason = reportSummary.reportRecord.title || 'تصريح تنقل داخلي (تمت قراءته آلياً)';
+            } else if (repDep === 'correspondence') {
+              forcedCategory = 'correspondence';
+              forcedReason = reportSummary.reportRecord.title || 'مذكرة / طلب رسمي (تمت قراءته آلياً)';
+            } else {
+              forcedCategory = 'report';
+              forcedReason = 'تقرير ملخص دفعات وخطاب تسهيل مرور (تمت قراءته آلياً)';
+            }
+            extractedRecords = [reportSummary.reportRecord];
+          } else if (isFlightOrMofaContent) {
             const mofaRes = await parseMofaDocument(item.file, item.name);
             mofaRequestMeta = mofaRes.request;
             forcedCategory = 'visa';
             forcedReason = `${mofaRes.docTypeLabel} — ${mofaRes.request.organization}`;
-            textForClassification = mofaRes.extractedTextSample || item.name;
+            textForClassification = mofaRes.extractedTextSample || textForClassification;
             extractedRecords = (mofaRes.request.beneficiaries || []).map(b => ({
-              fullName: b.fullName || b.fullNameEn || 'مستفيد دولي',
-              firstName: (b.fullName || '').split(' ')[0] || 'مستفيد',
-              lastName: (b.fullName || '').split(' ').slice(1).join(' '),
+              fullName: b.fullName || b.fullNameEn || '',
+              firstName: (b.fullName || b.fullNameEn || '').split(' ')[0] || '',
+              lastName: (b.fullName || b.fullNameEn || '').split(' ').slice(1).join(' '),
               idNumber: b.passportNumber,
+              idType: b.passportType || 'جواز',
+              passportType: b.passportType,
+              gender: b.gender,
               country: b.nationality,
               nationality: b.nationality,
               profession: b.profession,
-              agency: mofaRes.request.organization,
+              agency: b.agencyName || mofaRes.request.organization,
+              requestNumber: b.paxIdNumber || b.bookingNumber,
+              bookingNumber: b.bookingNumber,
+              accountNumber: b.accountNumber,
+              projectCode: b.projectCode,
+              paxCategory: b.paxCategory,
+              paxSubCategory: b.paxSubCategory,
               receiveDate: mofaRes.request.memoDate,
+              exitDate: mofaRes.request.flightDetails?.flightDate || mofaRes.request.memoDate,
               visaType: mofaRes.request.requestType,
-              destination: b.workLocation || 'الجمهورية اليمنية',
-              additionalInfo: mofaRes.request.mofaDirective
+              center: b.startPoint || mofaRes.request.flightDetails?.route?.split(/-->|-\s*\(\d\)/)[0]?.trim(),
+              destination: b.sectorRoute || b.endPoint || b.workLocation || mofaRes.request.flightDetails?.route || 'الجمهورية اليمنية',
+              additionalInfo: [
+                b.bookingNumber ? `حجز: ${b.bookingNumber}` : '',
+                b.paxIdNumber ? `معرّف: ${b.paxIdNumber}` : '',
+                b.remark || b.comment || b.clearanceNote || mofaRes.request.mofaDirective
+              ]
+                .filter(Boolean)
+                .join(' | ')
             }));
           } else {
             extractedRecords = await parsePdfLocally(item.file);
             if (extractedRecords.length > 0 && extractedRecords[0].detectedDepartment) {
               forcedCategory = mapDepartmentToUnifiedCategory(extractedRecords[0].detectedDepartment);
               forcedReason = extractedRecords[0].detectionReason || '';
+            }
+          }
+
+          const hasStructuredMofaPayload = Boolean(
+            mofaRequestMeta &&
+              (mofaRequestMeta.beneficiaries.length > 0 ||
+                (mofaRequestMeta.flightDetails?.cargoItems && mofaRequestMeta.flightDetails.cargoItems.length > 0) ||
+                (mofaRequestMeta.flightDetails?.legs && mofaRequestMeta.flightDetails.legs.length > 0) ||
+                mofaRequestMeta.dispatchDetails)
+          );
+
+          // Multi-page Scanned / Garbled PDF Vision+OCR Fallback + Bundle Merger (up to 25 pages)
+          if ((!hasStructuredMofaPayload && extractedRecords.length === 0) || pdfStruct.isScannedOrGarbled) {
+            updateFile(item.id, { analysisProgress: 42 });
+            const pageImages = await renderPdfPagesToImages(item.file, 25, (p, totalPages) => {
+              updateFile(item.id, {
+                analysisProgress: Math.min(68, Math.round(42 + (p / Math.max(1, totalPages)) * 26))
+              });
+            });
+            const pageResults: ImageExtractionResult[] = [];
+            for (const pageImg of pageImages) {
+              try {
+                const imgRes = await parseImageDocument(pageImg);
+                if (imgRes) {
+                  pageResults.push(imgRes);
+                  if (imgRes.isHandwritten) isHandwrittenDoc = true;
+                  if (imgRes.rawTextSample) {
+                    textForClassification = `${textForClassification}\n${imgRes.rawTextSample}`.slice(0, 6000);
+                  }
+                }
+              } catch {
+                // continue scanning next page
+              }
+            }
+
+            const mergedBundle = mergeMultiPagePdfImageResults(pageResults, item.name);
+            if (mergedBundle) {
+              rejectedInvalidCount += mergedBundle.rejectedInvalidCount || 0;
+              if (mergedBundle.appliedBrainCorrections && mergedBundle.appliedBrainCorrections.length > 0) {
+                appliedBrainCorrections.push(...mergedBundle.appliedBrainCorrections);
+              }
+              if (mergedBundle.seizureData) seizureMeta = mergedBundle.seizureData;
+              if (mergedBundle.visaDetails) visaDetailsMeta = mergedBundle.visaDetails;
+              if (mergedBundle.agencyReceipt) agencyReceiptMeta = mergedBundle.agencyReceipt;
+              if (mergedBundle.memoData) memoDataMeta = mergedBundle.memoData;
+              if (mergedBundle.handoverDeclaration) handoverDeclarationMeta = mergedBundle.handoverDeclaration;
+              if (mergedBundle.permitDetails) permitDetailsMeta = mergedBundle.permitDetails;
+
+              const bundleCat = mapDepartmentToUnifiedCategory(mergedBundle.suggestedDepartment);
+              const hasDocTransactionMeta = Boolean(
+                mergedBundle.memoData ||
+                  mergedBundle.handoverDeclaration ||
+                  mergedBundle.permitDetails ||
+                  mergedBundle.seizureData ||
+                  mergedBundle.visaDetails ||
+                  mergedBundle.agencyReceipt
+              );
+
+              if (
+                hasDocTransactionMeta ||
+                (mergedBundle.records && mergedBundle.records.length > 0) ||
+                extractedRecords.length === 0
+              ) {
+                forcedCategory = bundleCat;
+                forcedReason = mergedBundle.docTypeLabel || `تحليل بصري متعدد الصفحات (${pageImages.length} صفحة)`;
+              }
+
+              if (Array.isArray(mergedBundle.records) && mergedBundle.records.length > extractedRecords.length) {
+                extractedRecords = mergedBundle.records;
+              }
             }
           }
 
@@ -548,10 +658,24 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
             );
             const first = extractedRecords[0];
             if (!textForClassification) {
-              textForClassification = extractedRecords.slice(0, 3).map(r => `${r.firstName || r.fullName} ${r.idNumber}`).join(', ');
+              textForClassification = extractedRecords
+                .slice(0, 3)
+                .map(r => `${r.firstName || r.fullName} ${r.idNumber}`)
+                .join(', ');
             }
 
             extractedEntities = buildKeyEntitiesFromRecord(first);
+          } else if (mofaRequestMeta?.flightDetails) {
+            const fd = mofaRequestMeta.flightDetails;
+            extractedEntities = {
+              fullName: fd.cargoItems?.[0]?.description || mofaRequestMeta.requestType,
+              idNumber: fd.cargoItems?.[0]?.awbOrShippingNumber || fd.callSign || mofaRequestMeta.memoNumber,
+              center: fd.route || fd.departureAirport || 'صنعاء - عدن',
+              agency: mofaRequestMeta.organization,
+              visaType: mofaRequestMeta.requestType,
+              receiveDate: fd.flightDate || mofaRequestMeta.memoDate,
+              status: fd.cargoItems?.length ? `${fd.cargoItems.length} شحنة (${fd.totalCargoKg || 0} كجم)` : 'رحلة معتمدة'
+            };
           }
         } else if (item.type === 'image') {
           updateFile(item.id, { analysisProgress: 30 });
@@ -559,64 +683,137 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
           updateFile(item.id, { analysisProgress: 65 });
 
           textForClassification = imgResult.rawTextSample || imgResult.docTypeLabel || item.name;
+          if (imgResult.isHandwritten) isHandwrittenDoc = true;
+          if (imgResult.rejectedInvalidCount) {
+            rejectedInvalidCount = imgResult.rejectedInvalidCount;
+          }
+          if (imgResult.appliedBrainCorrections && imgResult.appliedBrainCorrections.length > 0) {
+            appliedBrainCorrections = imgResult.appliedBrainCorrections;
+          }
+
+          if (imgResult.visaDetails) visaDetailsMeta = imgResult.visaDetails;
+          if (imgResult.agencyReceipt) agencyReceiptMeta = imgResult.agencyReceipt;
+          if (imgResult.memoData) memoDataMeta = imgResult.memoData;
+          if (imgResult.handoverDeclaration) handoverDeclarationMeta = imgResult.handoverDeclaration;
+          if (imgResult.permitDetails) permitDetailsMeta = imgResult.permitDetails;
+
           if (imgResult.docType === 'seizure_memo' && imgResult.seizureData) {
             seizureMeta = imgResult.seizureData;
             forcedCategory = 'seizure';
             forcedReason = imgResult.docTypeLabel;
-            extractedRecords = imgResult.seizureData.passports.map(p => {
-              const parts = splitFullName(p.travelerName || '');
-              return {
-                fullName: p.travelerName,
-                firstName: parts.firstName || 'مسافر',
+            const validSeizureRows: any[] = [];
+            for (const p of imgResult.seizureData.passports) {
+              const valName = extractAndValidatePersonName(p.travelerName || '', { allowEnglish: true });
+              const cleanName = valName.fullName || '';
+              const parts = splitFullNameParts(cleanName);
+              const row = {
+                fullName: cleanName,
+                firstName: parts.firstName,
                 secondName: parts.secondName,
                 thirdName: parts.thirdName,
                 fourthName: parts.fourthName,
                 lastName: parts.lastName,
-                idNumber: p.passportNumber,
+                idNumber: p.passportNumber || valName.extractedEmbeddedId || '',
                 idType: 'جواز',
                 country: p.nationality || 'اليمن',
                 center: imgResult.seizureData?.seizurePort || 'نقطة يسلح',
                 receiveDate: imgResult.seizureData?.seizureDate || new Date().toISOString().split('T')[0],
                 governorate: p.issueGovernorate || '',
                 travelAllowed: 'لا',
-                status: 'مضبوط',
+                status: imgResult.seizureData?.handoverStatusNote || 'مضبوط',
                 vettingResult: imgResult.seizureData?.reason || 'محضر ضبط جوازات',
-                additionalInfo: `محضر: ${imgResult.seizureData?.recordNumber} | السائق: ${imgResult.seizureData?.driverName}`
+                additionalInfo: `محضر: ${imgResult.seizureData?.recordNumber || ''} | السائق: ${imgResult.seizureData?.driverName || ''}`
               };
-            });
+              if (isStrictValidPersonRecord(row).isValid) {
+                validSeizureRows.push(row);
+              } else {
+                rejectedInvalidCount++;
+              }
+            }
+            extractedRecords = validSeizureRows;
+          } else if (
+            imgResult.docType === 'agency_handover_memo' ||
+            imgResult.docType === 'official_memo' ||
+            imgResult.docType === 'handover_declaration' ||
+            imgResult.docType === 'movement_permit'
+          ) {
+            forcedCategory = mapDepartmentToUnifiedCategory(imgResult.suggestedDepartment);
+            forcedReason = imgResult.docTypeLabel;
+            if (Array.isArray(imgResult.records) && imgResult.records.length > 0) {
+              extractedRecords = imgResult.records.filter(r => isStrictValidPersonRecord(r).isValid);
+            } else if (imgResult.travelerData && isStrictValidPersonRecord(imgResult.travelerData).isValid) {
+              extractedRecords = [imgResult.travelerData];
+            }
+          } else if (Array.isArray(imgResult.records) && imgResult.records.length > 0) {
+            if (!forcedCategory || imgResult.suggestedDepartment !== 'travelers') {
+              forcedCategory = mapDepartmentToUnifiedCategory(imgResult.suggestedDepartment);
+            }
+            forcedReason = imgResult.docTypeLabel;
+            const validRows: any[] = [];
+            for (const td of imgResult.records) {
+              const rawFull = cleanArabicText(
+                td.fullName ||
+                  [td.firstName, td.secondName, td.thirdName, td.fourthName, td.lastName]
+                    .filter(Boolean)
+                    .join(' ')
+              );
+              const validated = extractAndValidatePersonName(rawFull, { allowEnglish: true });
+              const resolvedFull = validated.fullName;
+              const parts = resolvedFull
+                ? splitFullNameParts(resolvedFull)
+                : { firstName: '', secondName: '', thirdName: '', fourthName: '', lastName: '' };
+              const candidate = {
+                ...td,
+                fullName: resolvedFull,
+                firstName: parts.firstName,
+                secondName: parts.secondName,
+                thirdName: parts.thirdName,
+                fourthName: parts.fourthName,
+                lastName: parts.lastName,
+                idNumber: td.idNumber || validated.extractedEmbeddedId || ''
+              };
+              if (isStrictValidPersonRecord(candidate).isValid) {
+                validRows.push(candidate);
+              } else {
+                rejectedInvalidCount++;
+              }
+            }
+            extractedRecords = validRows;
           } else if (imgResult.travelerData) {
             const td = imgResult.travelerData;
             if (!forcedCategory || imgResult.suggestedDepartment !== 'travelers') {
               forcedCategory = mapDepartmentToUnifiedCategory(imgResult.suggestedDepartment);
             }
             forcedReason = imgResult.docTypeLabel;
-            const resolvedFull = cleanArabicText(
+            const rawFull = cleanArabicText(
               td.fullName ||
                 [td.firstName, td.secondName, td.thirdName, td.fourthName, td.lastName]
                   .filter(Boolean)
                   .join(' ')
             );
-            const parts = resolvedFull ? splitFullName(resolvedFull) : {
-              firstName: td.firstName || '',
-              secondName: td.secondName || '',
-              thirdName: td.thirdName || '',
-              fourthName: td.fourthName || '',
-              lastName: td.lastName || '',
+            const validated = extractAndValidatePersonName(rawFull, { allowEnglish: true });
+            const resolvedFull = validated.fullName;
+            const parts = resolvedFull
+              ? splitFullNameParts(resolvedFull)
+              : { firstName: '', secondName: '', thirdName: '', fourthName: '', lastName: '' };
+            const single = {
+              ...td,
+              fullName: resolvedFull || '',
+              firstName: parts.firstName,
+              secondName: parts.secondName,
+              thirdName: parts.thirdName,
+              fourthName: parts.fourthName,
+              lastName: parts.lastName,
+              idNumber: td.idNumber || validated.extractedEmbeddedId || ''
             };
-            extractedRecords = [
-              {
-                ...td,
-                fullName: resolvedFull || td.fullName || '',
-                firstName: td.firstName || parts.firstName,
-                secondName: td.secondName || parts.secondName,
-                thirdName: td.thirdName || parts.thirdName,
-                fourthName: td.fourthName || parts.fourthName,
-                lastName: td.lastName || parts.lastName,
-              }
-            ];
-            if (td.status === 'بحاجة لمراجعة يدوية') {
-              toast.warning(`تعذر استخراج بعض حقول "${item.name}" آلياً — يمكنك تعديلها يدوياً من تبويب المعاينة والمراجعة.`);
+            if (isStrictValidPersonRecord(single).isValid) {
+              extractedRecords = [single];
+            } else {
+              rejectedInvalidCount++;
             }
+          } else if (imgResult.docType === 'unknown') {
+            forcedReason = imgResult.docTypeLabel || 'لم يتم العثور على رقم جواز صالح أو اسم إنسان مكتمل في هذه الصورة.';
+            toast.warning(`"${item.name}": لم يتم العثور على رقم جواز صالح أو اسم إنسان مكتمل — لم تُدرج أي بيانات في الحقول.`);
           }
 
           if (extractedRecords.length > 0) {
@@ -638,7 +835,7 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
         );
 
         // Emit immediate Dashboard Watchlist Alerts for OCR-extracted records (images / scanned docs)
-        if (item.type === 'image' && extractedRecords.length > 0) {
+        if ((item.type === 'image' || item.type === 'pdf') && extractedRecords.length > 0) {
           extractedRecords.slice(0, 10).forEach(rec => {
             const recName = cleanArabicText(
               rec.fullName ||
@@ -646,6 +843,7 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
                   .filter(Boolean)
                   .join(' ')
             );
+            if (!rec.idNumber || !recName) return;
             verifyOcrPassportAgainstWatchlist({
               fullName: recName,
               fullNameEnglish: rec.passportName,
@@ -691,11 +889,33 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
           }
         }
 
+        // Enforce strict person gate on all person-record modules before finalizing preview
+        const personCategories: UnifiedImportCategory[] = [
+          'traveler',
+          'foreigner',
+          'seizure',
+          'migrant',
+          'refugee',
+          'visa'
+        ];
+        if (extractedRecords.length > 0 && personCategories.includes(category)) {
+          const beforeCount = extractedRecords.length;
+          extractedRecords = extractedRecords.filter(r => isStrictValidPersonRecord(r).isValid);
+          rejectedInvalidCount += Math.max(0, beforeCount - extractedRecords.length);
+          extractedEntities = extractedRecords[0] ? buildKeyEntitiesFromRecord(extractedRecords[0]) : {};
+        }
+
+        const displayRecordsCount =
+          extractedRecords.length > 0
+            ? extractedRecords.length
+            : (mofaRequestMeta?.flightDetails?.cargoItems?.length || 0);
+
         updateFile(item.id, {
           status: 'ready',
           analysisProgress: 100,
-          recordsCount: extractedRecords.length,
+          recordsCount: displayRecordsCount,
           records: extractedRecords,
+          originalRecords: extractedRecords.map(r => ({ ...r })),
           columns: detectedColumns,
           samples: extractedRecords.slice(0, 5),
           keyEntities: extractedEntities,
@@ -707,7 +927,15 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
           analysisInsight,
           mofaRequest: mofaRequestMeta,
           seizureMeta,
-          sanitizationSummary
+          visaDetails: visaDetailsMeta,
+          agencyReceipt: agencyReceiptMeta,
+          memoData: memoDataMeta,
+          handoverDeclaration: handoverDeclarationMeta,
+          permitDetails: permitDetailsMeta,
+          rejectedInvalidCount: rejectedInvalidCount > 0 ? rejectedInvalidCount : undefined,
+          sanitizationSummary,
+          isHandwritten: isHandwrittenDoc,
+          appliedBrainCorrections: appliedBrainCorrections.length > 0 ? appliedBrainCorrections : undefined
         });
 
         setSelectedFileId(prev => (prev === null ? item.id : prev));
@@ -833,11 +1061,32 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
     }
   };
 
+  const trainBrainFromFileRevisions = (file: InsightFileItem): number => {
+    const origRows = file.originalRecords || [];
+    const curRows = file.records || [];
+    if (origRows.length === 0 || curRows.length === 0) return 0;
+    let learned = 0;
+    const limit = Math.min(origRows.length, curRows.length);
+    for (let i = 0; i < limit; i++) {
+      learned += brain.learnFromRecordRevision(origRows[i], curRows[i]);
+    }
+    return learned;
+  };
+
   // Instant single-file distribution to its target module (non-blocking for 3000+ rows)
   const handleInstantImport = async (file: InsightFileItem) => {
     const records = file.records || [];
-    if (records.length === 0 && !file.mofaRequest) {
-      toast.error('لا توجد سجلات مستخرجة في هذا الملف للاستيراد');
+    const hasDocTransaction = Boolean(
+      file.mofaRequest ||
+        file.seizureMeta ||
+        file.memoData ||
+        file.handoverDeclaration ||
+        file.permitDetails ||
+        file.visaDetails ||
+        file.agencyReceipt
+    );
+    if (records.length === 0 && !hasDocTransaction) {
+      toast.error('لا توجد سجلات صالحة (برقم جواز واسم إنسان) أو معاملة مكتملة في هذا الملف للاستيراد');
       return;
     }
 
@@ -845,17 +1094,36 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
     try {
       const cat: UnifiedImportCategory = file.category || 'traveler';
       brain.learnFileClassification(file.name, file.columns || [], cat);
+      const learnedCount = trainBrainFromFileRevisions(file);
 
       const res = await distributeRecordsToModuleAsync(cat, records, file.name, {
         mofaRequest: file.mofaRequest,
         seizureMeta: file.seizureMeta,
+        visaDetails: file.visaDetails,
+        agencyReceipt: file.agencyReceipt,
+        memoData: file.memoData,
+        handoverDeclaration: file.handoverDeclaration,
+        permitDetails: file.permitDetails,
         onProgress: p => updateFile(file.id, { analysisProgress: p })
       });
 
+      if (firebaseUser?.emailVerified && (records.length >= 25 || file.size >= 150_000)) {
+        void uploadLargeBatch({
+          fileName: file.name,
+          fileType: file.type,
+          totalBytes: file.size,
+          recordsCount: records.length,
+          targetModule: cat,
+          payloadTextOrRecords: JSON.stringify(records),
+        });
+      }
+
       notifyWatchlistHits(res.watchlistHits);
       const agencySummary = res.linkedAgenciesCount ? ` وربط ${res.linkedAgenciesCount} وكالة سفر` : '';
+      const skippedSummary = res.skippedInvalid ? ` (استُبعد ${res.skippedInvalid} سجل ناقص)` : '';
+      const brainMsg = learnedCount > 0 ? ` — وتعلّم الدماغ ${learnedCount} تصحيحات جديدة تلقائياً` : '';
       toast.success(
-        `تم إيداع "${file.name}" في [${res.moduleLabel}] (${res.added} جديد${res.updated > 0 ? `، ${res.updated} تحديث` : ''}${agencySummary}).`
+        `تم إيداع "${file.name}" في [${res.moduleLabel}] (${res.added} جديد${res.updated > 0 ? `، ${res.updated} تحديث` : ''}${agencySummary})${skippedSummary}${brainMsg}.`
       );
     } catch (err: any) {
       toast.error(err?.message || 'حدث خطأ أثناء توزيع وحفظ البيانات');
@@ -875,22 +1143,55 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
     setIsDistributing(true);
     let totalAdded = 0;
     let totalUpdated = 0;
+    let totalSkippedInvalid = 0;
     let totalLinkedAgencies = 0;
     const allHits: WatchlistHit[] = [];
     const touchedModules = new Set<string>();
 
+    let totalLearnedFromEdits = 0;
+
     try {
       for (const file of readyFiles) {
+        const hasDocTransaction = Boolean(
+          file.mofaRequest ||
+            file.seizureMeta ||
+            file.memoData ||
+            file.handoverDeclaration ||
+            file.permitDetails ||
+            file.visaDetails ||
+            file.agencyReceipt
+        );
+        if ((file.records?.length || 0) === 0 && !hasDocTransaction) {
+          totalSkippedInvalid += file.rejectedInvalidCount || 1;
+          continue;
+        }
         const cat: UnifiedImportCategory = file.category || 'traveler';
         brain.learnFileClassification(file.name, file.columns || [], cat);
+        totalLearnedFromEdits += trainBrainFromFileRevisions(file);
         setCurrentlyAnalyzingFileName(file.name);
 
         const res = await distributeRecordsToModuleAsync(cat, file.records || [], file.name, {
           mofaRequest: file.mofaRequest,
-          seizureMeta: file.seizureMeta
+          seizureMeta: file.seizureMeta,
+          visaDetails: file.visaDetails,
+          agencyReceipt: file.agencyReceipt,
+          memoData: file.memoData,
+          handoverDeclaration: file.handoverDeclaration,
+          permitDetails: file.permitDetails
         });
+        if (firebaseUser?.emailVerified && ((file.records?.length || 0) >= 25 || file.size >= 150_000)) {
+          void uploadLargeBatch({
+            fileName: file.name,
+            fileType: file.type,
+            totalBytes: file.size,
+            recordsCount: file.records?.length || 0,
+            targetModule: cat,
+            payloadTextOrRecords: JSON.stringify(file.records || []),
+          });
+        }
         totalAdded += res.added;
         totalUpdated += res.updated;
+        totalSkippedInvalid += res.skippedInvalid || 0;
         totalLinkedAgencies += res.linkedAgenciesCount || 0;
         allHits.push(...res.watchlistHits);
         touchedModules.add(res.moduleLabel);
@@ -898,8 +1199,10 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
 
       notifyWatchlistHits(allHits);
       const agencyMsg = totalLinkedAgencies > 0 ? `، مع ربط ${totalLinkedAgencies} وكالة سفر بالتأشيرات` : '';
+      const skippedMsg = totalSkippedInvalid > 0 ? ` (استُبعد ${totalSkippedInvalid} صف غير مكتمل)` : '';
+      const brainMsg = totalLearnedFromEdits > 0 ? ` وتدريب الدماغ على ${totalLearnedFromEdits} تعديل` : '';
       toast.success(
-        `تم توزيع وحفظ ${readyFiles.length} ملفات في أماكنها المناسبة (${Array.from(touchedModules).join('، ')}) — ${totalAdded} سجل جديد، ${totalUpdated} تحديث${agencyMsg}.`
+        `تم توزيع وحفظ ${readyFiles.length} ملفات في أماكنها المناسبة (${Array.from(touchedModules).join('، ')}) — ${totalAdded} سجل جديد، ${totalUpdated} تحديث${agencyMsg}${skippedMsg}${brainMsg}.`
       );
       onClose();
     } catch (err: any) {
@@ -926,7 +1229,12 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
       records: item.records || [],
       category: item.category,
       mofaRequest: item.mofaRequest,
-      seizureMeta: item.seizureMeta
+      seizureMeta: item.seizureMeta,
+      visaDetails: item.visaDetails,
+      agencyReceipt: item.agencyReceipt,
+      memoData: item.memoData,
+      handoverDeclaration: item.handoverDeclaration,
+      permitDetails: item.permitDetails
     }));
 
     setBatchDataToMap(payload);
@@ -942,6 +1250,7 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
     setIsDistributing(true);
     let totalAdded = 0;
     let totalUpdated = 0;
+    let totalSkippedInvalid = 0;
     let totalLinkedAgencies = 0;
     const allHits: WatchlistHit[] = [];
 
@@ -975,14 +1284,22 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
             mappedData.exitDate = mappedData.receiveDate;
           }
           if (mappedData.fullName) {
-            const cleanedFull = cleanArabicText(String(mappedData.fullName));
-            const parts = cleanedFull.split(/\s+/).filter(Boolean);
+            const brainCorrected = brain.applyLearnedHandwritingCorrections(
+              String(mappedData.fullName),
+              'fullName'
+            ).text;
+            const validated = extractAndValidatePersonName(brainCorrected, { allowEnglish: true });
+            const cleanedFull = validated.fullName;
+            const parts = splitFullNameParts(cleanedFull);
             mappedData.fullName = cleanedFull;
-            mappedData.firstName = parts[0] || '';
-            mappedData.secondName = parts[1] || '';
-            mappedData.thirdName = parts[2] || '';
-            mappedData.fourthName = parts.length > 4 ? parts[3] : '';
-            mappedData.lastName = parts.length > 1 ? parts[parts.length - 1] : '';
+            mappedData.firstName = parts.firstName;
+            mappedData.secondName = parts.secondName;
+            mappedData.thirdName = parts.thirdName;
+            mappedData.fourthName = parts.fourthName;
+            mappedData.lastName = parts.lastName;
+            if (validated.extractedEmbeddedId && !mappedData.idNumber) {
+              mappedData.idNumber = validated.extractedEmbeddedId;
+            }
           }
           mappedRows.push(mappedData);
           if (i > 0 && i % 400 === 0) {
@@ -992,17 +1309,23 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
 
         const res = await distributeRecordsToModuleAsync(targetCat, mappedRows, fileData.fileName, {
           mofaRequest: fileData.mofaRequest,
-          seizureMeta: fileData.seizureMeta
+          seizureMeta: fileData.seizureMeta,
+          visaDetails: fileData.visaDetails,
+          agencyReceipt: fileData.agencyReceipt,
+          memoData: fileData.memoData,
+          handoverDeclaration: fileData.handoverDeclaration,
+          permitDetails: fileData.permitDetails
         });
         totalAdded += res.added;
         totalUpdated += res.updated;
+        totalSkippedInvalid += res.skippedInvalid || 0;
         totalLinkedAgencies += res.linkedAgenciesCount || 0;
         allHits.push(...res.watchlistHits);
       }
 
       notifyWatchlistHits(allHits);
       toast.success(
-        `تم إتمام الاستيراد والمطابقة الشاملة: ${totalAdded} جديد، ${totalUpdated} دمج وتحديث${totalLinkedAgencies > 0 ? `، وربط ${totalLinkedAgencies} وكالة سفر` : ''}.`
+        `تم إتمام الاستيراد والمطابقة الشاملة: ${totalAdded} جديد، ${totalUpdated} دمج وتحديث${totalLinkedAgencies > 0 ? `، وربط ${totalLinkedAgencies} وكالة سفر` : ''}${totalSkippedInvalid > 0 ? `، واستبعاد ${totalSkippedInvalid} صف غير مكتمل` : ''}.`
       );
       setSmartMappingOpen(false);
       onClose();
@@ -1052,10 +1375,10 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
         initial={{ opacity: 0, scale: 0.96, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.96, y: 20 }}
-        className="bg-white dark:bg-slate-900 w-full max-w-6xl h-[94dvh] max-h-[94dvh] sm:h-[90dvh] rounded-2xl sm:rounded-[2.2rem] shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800 flex flex-col"
+        className="bg-white dark:bg-slate-900 w-full max-w-6xl max-h-[92dvh] rounded-2xl sm:rounded-[2.2rem] shadow-2xl overflow-y-auto overflow-x-auto adaptive-scroll-region border border-slate-200 dark:border-slate-800 block"
       >
-        {/* 1. Compact Responsive Header with Golden/Indigo Gradient */}
-        <div className="px-3.5 py-3 sm:px-6 sm:py-4 bg-gradient-to-r from-primary via-indigo-900 to-primary text-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 border-b border-white/10 shrink-0">
+        {/* 1. Header with Golden/Indigo Gradient (scrolls naturally with window) */}
+        <div className="px-3.5 py-3 sm:px-6 sm:py-4 bg-gradient-to-r from-primary via-indigo-900 to-primary text-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 border-b border-white/10">
           <div className="flex items-center justify-between gap-2.5 min-w-0">
             <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
               <div className="p-2 sm:p-2.5 bg-white/10 backdrop-blur-md rounded-xl sm:rounded-2xl border border-white/20 text-amber-300 shadow-md shrink-0">
@@ -1134,7 +1457,7 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: 'auto', opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
-              className="bg-blue-600 text-white px-3.5 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-bold overflow-hidden shrink-0"
+              className="bg-blue-600 text-white px-3.5 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-bold overflow-hidden"
             >
               <div className="flex items-center gap-2 min-w-0">
                 <Loader2 className="h-4 w-4 animate-spin text-white shrink-0" />
@@ -1151,7 +1474,7 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: 'auto', opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
-              className="bg-gradient-to-r from-amber-500 via-primary to-indigo-600 text-white px-3.5 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-bold shadow-inner overflow-hidden shrink-0"
+              className="bg-gradient-to-r from-amber-500 via-primary to-indigo-600 text-white px-3.5 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-bold shadow-inner overflow-hidden"
             >
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="p-1 bg-white/20 rounded-lg animate-pulse shrink-0">
@@ -1181,7 +1504,7 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
 
         {/* 3. Main Workspace Area: FilePreviewList (Pre-Analysis) + Split View */}
         {stagedFiles.length > 0 && fileList.length > stagedFiles.length && (
-          <div className="px-3 sm:px-6 py-2.5 bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800 shrink-0">
+          <div className="px-3 sm:px-6 py-2.5 bg-slate-50 dark:bg-slate-900/70 border-b border-slate-200 dark:border-slate-800">
             <FilePreviewList
               files={stagedFiles}
               onRemoveFile={id => setFileList(prev => prev.filter(f => f.id !== id))}
@@ -1190,7 +1513,7 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
               onStartAnalysis={handleStartComprehensiveAnalysis}
               isAnalyzing={isUploadingAndSaving || isAnalyzingActive}
               title="ملفات جديدة مضافة قبل بدء التحليل"
-              maxHeightClass="max-h-36"
+              maxHeightClass="max-h-48"
             />
           </div>
         )}
@@ -1203,7 +1526,7 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
             onClick={() => fileInputRef.current?.click()}
-            className={`flex-1 min-h-0 overflow-y-auto adaptive-scroll-region flex flex-col items-center justify-center p-5 sm:p-14 text-center cursor-pointer transition-all m-3 sm:m-6 rounded-[1.5rem] sm:rounded-[2rem] border-4 border-dashed ${
+            className={`flex flex-col items-center justify-center p-5 sm:p-14 text-center cursor-pointer transition-all m-3 sm:m-6 rounded-[1.5rem] sm:rounded-[2rem] border-4 border-dashed ${
               isDragging
                 ? 'border-primary bg-primary/5 scale-99'
                 : 'border-slate-200 dark:border-slate-800 hover:border-primary/40 hover:bg-slate-50/50'
@@ -1232,7 +1555,7 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
-            className="flex-1 min-h-0 overflow-y-auto adaptive-scroll-region p-3.5 sm:p-6 bg-slate-50/60 dark:bg-slate-900/50 space-y-4"
+            className="p-3.5 sm:p-6 bg-slate-50/60 dark:bg-slate-900/50 space-y-4"
           >
             <FilePreviewList
               files={stagedFiles}
@@ -1256,13 +1579,13 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
               isAnalyzing={isUploadingAndSaving || isAnalyzingActive}
               title="قائمة الملفات المختارة قبل بدء التحليل الشامل"
               variant="panel"
-              maxHeightClass="max-h-[45dvh]"
+              maxHeightClass="max-h-none"
             />
           </div>
         ) : (
-          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            {/* Mobile Pane Switcher (visible < md only) */}
-            <div className="md:hidden px-3 py-2 bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 flex items-center gap-2 shrink-0">
+          <div className="flex flex-col">
+            {/* Mobile Pane Switcher (visible < md only, in-flow) */}
+            <div className="md:hidden px-3 py-2 bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setMobilePane('preview')}
@@ -1289,15 +1612,15 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
               </button>
             </div>
 
-            <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
+            <div className="flex flex-col md:flex-row">
               {/* Right Pane: Uploaded File List Sidebar */}
               <div
                 className={`${
-                  mobilePane === 'files' ? 'flex flex-1 min-h-0' : 'hidden'
-                } md:flex md:flex-initial md:w-80 lg:w-96 border-l border-slate-200 dark:border-slate-800 flex-col bg-slate-50/70 dark:bg-slate-900/40 md:shrink-0 min-h-0`}
+                  mobilePane === 'files' ? 'flex' : 'hidden'
+                } md:flex md:flex-initial md:w-80 lg:w-96 border-l border-slate-200 dark:border-slate-800 flex-col bg-slate-50/70 dark:bg-slate-900/40 md:shrink-0`}
               >
                 {/* Search & Filter Header */}
-                <div className="p-3 sm:p-4 border-b border-slate-200 dark:border-slate-800 space-y-2.5 shrink-0">
+                <div className="p-3 sm:p-4 border-b border-slate-200 dark:border-slate-800 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Layers className="h-4 w-4 text-primary" />
@@ -1363,8 +1686,8 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
                 </div>
               </div>
 
-              {/* Scrollable List of Uploaded Files */}
-              <div className="flex-1 min-h-0 overflow-y-auto adaptive-scroll-region p-3 space-y-2">
+              {/* File List */}
+              <div className="p-3 space-y-2">
                 {filteredFiles.length === 0 ? (
                   <div className="text-center py-12 text-slate-400 text-xs">لا توجد ملفات مطابقة</div>
                 ) : (
@@ -1519,10 +1842,10 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
             <div
               className={`${
                 mobilePane === 'preview' ? 'flex' : 'hidden'
-              } md:flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden bg-white dark:bg-slate-900`}
+              } md:flex flex-1 flex-col min-w-0 bg-white dark:bg-slate-900`}
             >
               {/* Mode Tabs Header */}
-              <div className="px-3 sm:px-5 py-2 sm:py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-850 flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div className="px-3 sm:px-5 py-2 sm:py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-850 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto">
                   <button
                     onClick={() => setViewMode('insights')}
@@ -1612,8 +1935,8 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
           </div>
         )}
 
-        {/* 4. Bottom Footer Bar with Always-Visible Global Actions */}
-        <div className="px-3 py-2.5 sm:px-6 sm:py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 shrink-0">
+        {/* 4. Bottom Footer Bar (scrolls naturally with window) */}
+        <div className="px-3 py-2.5 sm:px-6 sm:py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
           <div className="flex items-center gap-2.5">
             <div className="h-8 w-8 sm:h-9 sm:w-9 rounded-full bg-emerald-100 text-emerald-700 font-black flex items-center justify-center text-xs border border-emerald-200 shrink-0 font-mono tabular-nums">
               {stagedFiles.length > 0 && readyFilesCount === 0 ? stagedFiles.length : readyFilesCount}

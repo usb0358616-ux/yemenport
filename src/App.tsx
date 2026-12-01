@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useMemo, Component } from 'react';
 import { HashRouter as Router, Routes, Route, Link, useLocation, Navigate, useNavigate } from 'react-router-dom';
-import { Users, FileText, BarChart3, ShieldCheck, LogOut, Truck, Settings as SettingsIcon, Menu, X, Bell, User as UserIcon, LogIn, ChevronRight, Home, Search as SearchIcon, Globe, Calendar, Stamp, Building2, Cpu, Plus, Compass, Briefcase, FileCheck, BrainCircuit, ShieldAlert, AlertTriangle, RefreshCw } from 'lucide-react';
+import { Users, FileText, BarChart3, ShieldCheck, LogOut, Truck, Settings as SettingsIcon, Menu, X, Bell, User as UserIcon, LogIn, ChevronRight, Home, Search as SearchIcon, Globe, Calendar, Stamp, Building2, Cpu, Plus, Compass, Briefcase, FileCheck, BrainCircuit, ShieldAlert, AlertTriangle, RefreshCw, Cloud, CloudOff } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   DropdownMenu,
@@ -18,6 +18,7 @@ import Settings from './pages/Settings';
 import Login from './pages/Login';
 import MofaVisasHub from './pages/MofaVisasHub';
 import MonthlyReportsHub from './pages/MonthlyReportsHub';
+import SmartBrainHub from './pages/SmartBrainHub';
 import { SovereignModulesHub } from './components/SovereignModulesHub';
 import { CentralImportCenter } from './components/CentralImportCenter';
 import { DocumentRegistry } from './components/DocumentRegistry';
@@ -39,6 +40,7 @@ import {
   UnifiedImportCategory,
   OpenUnifiedImportPayload
 } from './lib/unifiedImportHub';
+import { FirebaseProvider, useFirebaseSync } from './components/FirebaseProvider';
 
 class AppErrorBoundary extends Component<
   { children: React.ReactNode },
@@ -55,6 +57,15 @@ class AppErrorBoundary extends Component<
 
   render() {
     if (this.state.hasError) {
+      let formattedDetail = this.state.errorMessage;
+      try {
+        const parsed = JSON.parse(this.state.errorMessage);
+        if (parsed && parsed.operationType && parsed.error) {
+          formattedDetail = `عملية (${parsed.operationType}) على المسار (${parsed.path || '-'}): ${parsed.error}`;
+        }
+      } catch {
+        // plain string message
+      }
       return (
         <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6 text-right" dir="rtl">
           <div className="max-w-md w-full bg-white border border-rose-200 rounded-3xl p-6 shadow-xl space-y-4">
@@ -63,7 +74,7 @@ class AppErrorBoundary extends Component<
               <h2 className="text-lg font-black">تعذر تحميل الواجهة</h2>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              حدث عطل مؤقت أثناء تشغيل وحدة النظام محلياً: <span className="font-mono text-rose-700">{this.state.errorMessage}</span>
+              حدث عطل مؤقت أثناء تشغيل وحدة النظام: <span className="font-mono text-rose-700 break-all">{formattedDetail}</span>
             </p>
             <Button
               onClick={() => {
@@ -98,6 +109,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
   const location = useLocation();
   const navigate = useNavigate();
   const user = getCurrentUser();
+  const { firebaseUser, syncState, syncProgress, signInWithGoogle, syncNow } = useFirebaseSync();
 
   const [ocrWatchlistAlerts, setOcrWatchlistAlerts] = useState<OcrWatchlistAlert[]>(() =>
     getLiveOcrWatchlistAlerts()
@@ -190,6 +202,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
 
   const navItems = [
     { path: '/', label: 'المسافرين', icon: Users },
+    { path: '/smart-brain', label: 'الدماغ الذكي والمحادثة (AI)', icon: BrainCircuit },
     { path: '/documents', label: 'سجل الوثائق والجوازات', icon: FileCheck },
     { path: '/mofa-visas', label: 'مذكرات وتأشيرات الخارجية', icon: Building2 },
     { path: '/permits', label: 'تصاريح التنقل للأفراد والمنظمات', icon: Compass },
@@ -210,7 +223,7 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
   const currentLabel = navItems.find(item => item.path === location.pathname)?.label || 'الرئيسية';
 
   return (
-    <div className="flex h-[100dvh] bg-[#F8FAFC] overflow-hidden text-[#1E293B]" dir="rtl">
+    <div className="flex min-h-screen bg-[#F8FAFC] text-[#1E293B]" dir="rtl">
       <CentralImportCenter
         isOpen={importModalState.isOpen}
         onClose={() => setImportModalState(prev => ({ ...prev, isOpen: false, initialFiles: undefined, autoStartAnalysis: undefined }))}
@@ -328,10 +341,10 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
         )}
       </AnimatePresence>
 
-      {/* Content Area */}
-      <div className="flex-1 flex flex-col min-w-0 h-full">
-        {/* Top Navbar */}
-        <header className="h-16 lg:h-20 bg-white border-b border-slate-200 flex items-center justify-between px-3 sm:px-6 lg:px-8 z-30 sticky top-0 shadow-xs shrink-0">
+      {/* Content Area - Natural Document Scrolling */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Top Navbar (In-flow so it scrolls naturally with the page) */}
+        <header className="min-h-16 lg:min-h-20 bg-white border-b border-slate-200 flex items-center justify-between px-3 sm:px-6 lg:px-8 py-2 shadow-xs">
           <div className="flex items-center gap-3 sm:gap-6">
             <Button 
               variant="ghost" 
@@ -389,6 +402,50 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
             </div>
             
             <div className="flex items-center gap-1 sm:gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  if (!firebaseUser) {
+                    void signInWithGoogle();
+                  } else {
+                    void syncNow().then(res => {
+                      if (res) {
+                        toast.success(`اكتملت المزامنة السحابية: رفع ${res.totalPushed}، جلب ${res.totalPulled}`);
+                      }
+                    });
+                  }
+                }}
+                disabled={syncState === 'syncing'}
+                className={`hidden sm:inline-flex h-8 rounded-full px-3 text-[11px] font-bold gap-1.5 whitespace-nowrap ${
+                  syncState === 'synced'
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                    : syncState === 'syncing'
+                      ? 'border-indigo-300 bg-indigo-50 text-indigo-800'
+                      : syncState === 'error'
+                        ? 'border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100'
+                        : 'border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                }`}
+                title={firebaseUser ? `مزامنة فورية مع Firebase (${firebaseUser.email})` : 'ربط حساب Google للمزامنة مع Firebase'}
+              >
+                {syncState === 'syncing' ? (
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                ) : firebaseUser ? (
+                  <Cloud className="h-3.5 w-3.5" />
+                ) : (
+                  <CloudOff className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {syncState === 'syncing'
+                    ? syncProgress
+                      ? `مزامنة ${syncProgress.percent}%`
+                      : 'جاري المزامنة...'
+                    : firebaseUser
+                      ? 'سحابة Firebase متصلة'
+                      : 'ربط السحابة'}
+                </span>
+              </Button>
+
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="ghost" size="icon" className="relative text-slate-500 hover:bg-slate-100 rounded-full h-9 w-9" title="التنبيهات الأمنية">
@@ -478,8 +535,32 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
           </div>
         </header>
 
-        {/* Main Content Scroll Area - Vertical Scroll with Contained Data Regions */}
-        <main className="flex-1 min-h-0 overflow-x-hidden overflow-y-auto adaptive-scroll-region bg-[#F8FAFC] pb-24 md:pb-8 w-full min-w-0">
+        {/* Mobile Navigation Strip (In-flow under header, scrolls naturally with content) */}
+        <nav className="mobile-bottom-bar bg-white border-b border-slate-200 px-2 py-1.5 flex justify-start sm:justify-around items-center gap-1 overflow-x-auto adaptive-scroll-region md:hidden">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = location.pathname === item.path || (item.path === '/' && location.pathname.startsWith('/travelers'));
+            return (
+              <Link
+                key={item.path}
+                to={item.path}
+                className={`flex flex-col items-center justify-center py-1 px-2.5 rounded-xl transition-all shrink-0 min-w-[68px] ${
+                  isActive
+                    ? 'text-primary font-bold'
+                    : 'text-slate-500 hover:text-slate-900 font-medium'
+                }`}
+              >
+                <div className={`p-1.5 rounded-xl transition-all ${isActive ? 'bg-primary/10 scale-105' : ''}`}>
+                  <Icon className={`h-5 w-5 ${isActive ? 'text-primary' : 'text-slate-500'}`} />
+                </div>
+                <span className="text-[10px] mt-0.5 leading-tight whitespace-nowrap">{item.label}</span>
+              </Link>
+            );
+          })}
+        </nav>
+
+        {/* Main Content Scroll Area */}
+        <main className="flex-1 bg-[#F8FAFC] pb-8 w-full min-w-0">
           <div className="p-3 sm:p-6 lg:p-8 max-w-[1600px] w-full min-w-0 mx-auto">
             {unackedOcrAlerts.length > 0 && (
               <section
@@ -553,30 +634,6 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
             {children}
           </div>
         </main>
-
-        {/* Mobile Smartphone Bottom Navigation Bar - Smooth Scrollable Strip */}
-        <nav className="mobile-bottom-bar fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-2 py-1.5 flex justify-start sm:justify-around items-center gap-1 overflow-x-auto adaptive-scroll-region shadow-[0_-4px_20px_rgba(0,0,0,0.06)] md:hidden">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = location.pathname === item.path || (item.path === '/' && location.pathname.startsWith('/travelers'));
-            return (
-              <Link
-                key={item.path}
-                to={item.path}
-                className={`flex flex-col items-center justify-center py-1 px-2.5 rounded-xl transition-all shrink-0 min-w-[68px] ${
-                  isActive
-                    ? 'text-primary font-bold'
-                    : 'text-slate-500 hover:text-slate-900 font-medium'
-                }`}
-              >
-                <div className={`p-1.5 rounded-xl transition-all ${isActive ? 'bg-primary/10 scale-105' : ''}`}>
-                  <Icon className={`h-5 w-5 ${isActive ? 'text-primary' : 'text-slate-500'}`} />
-                </div>
-                <span className="text-[10px] mt-0.5 leading-tight whitespace-nowrap">{item.label}</span>
-              </Link>
-            );
-          })}
-        </nav>
       </div>
     </div>
   );
@@ -591,25 +648,28 @@ const PrivateRoute = ({ children }: { children: React.ReactNode }) => {
 export default function App() {
   return (
     <AppErrorBoundary>
-      <Router>
-        <Routes>
-          <Route path="/login" element={<Login />} />
-          <Route path="/" element={<PrivateRoute><Travelers /></PrivateRoute>} />
-          <Route path="/travelers/:id" element={<PrivateRoute><Travelers /></PrivateRoute>} />
-          <Route path="/documents" element={<PrivateRoute><DocumentRegistry /></PrivateRoute>} />
-          <Route path="/sovereign" element={<PrivateRoute><SovereignModulesHub /></PrivateRoute>} />
-          <Route path="/permits" element={<PrivateRoute><SovereignModulesHub initialModule="permits" /></PrivateRoute>} />
-          <Route path="/travel-agencies" element={<PrivateRoute><SovereignModulesHub initialModule="companies" /></PrivateRoute>} />
-          <Route path="/mofa-visas" element={<PrivateRoute><MofaVisasHub /></PrivateRoute>} />
-          <Route path="/movements" element={<PrivateRoute><Movements /></PrivateRoute>} />
-          <Route path="/reports" element={<PrivateRoute><Reports /></PrivateRoute>} />
-          <Route path="/statistics" element={<PrivateRoute><Statistics /></PrivateRoute>} />
-          <Route path="/monthly-reports" element={<PrivateRoute><MonthlyReportsHub /></PrivateRoute>} />
-          <Route path="/settings" element={<PrivateRoute><Settings /></PrivateRoute>} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-        <Toaster position="top-center" />
-      </Router>
+      <FirebaseProvider>
+        <Router>
+          <Routes>
+            <Route path="/login" element={<Login />} />
+            <Route path="/" element={<PrivateRoute><Travelers /></PrivateRoute>} />
+            <Route path="/smart-brain" element={<PrivateRoute><SmartBrainHub /></PrivateRoute>} />
+            <Route path="/travelers/:id" element={<PrivateRoute><Travelers /></PrivateRoute>} />
+            <Route path="/documents" element={<PrivateRoute><DocumentRegistry /></PrivateRoute>} />
+            <Route path="/sovereign" element={<PrivateRoute><SovereignModulesHub /></PrivateRoute>} />
+            <Route path="/permits" element={<PrivateRoute><SovereignModulesHub initialModule="permits" /></PrivateRoute>} />
+            <Route path="/travel-agencies" element={<PrivateRoute><SovereignModulesHub initialModule="companies" /></PrivateRoute>} />
+            <Route path="/mofa-visas" element={<PrivateRoute><MofaVisasHub /></PrivateRoute>} />
+            <Route path="/movements" element={<PrivateRoute><Movements /></PrivateRoute>} />
+            <Route path="/reports" element={<PrivateRoute><Reports /></PrivateRoute>} />
+            <Route path="/statistics" element={<PrivateRoute><Statistics /></PrivateRoute>} />
+            <Route path="/monthly-reports" element={<PrivateRoute><MonthlyReportsHub /></PrivateRoute>} />
+            <Route path="/settings" element={<PrivateRoute><Settings /></PrivateRoute>} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+          <Toaster position="top-center" />
+        </Router>
+      </FirebaseProvider>
     </AppErrorBoundary>
   );
 }

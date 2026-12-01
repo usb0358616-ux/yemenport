@@ -396,7 +396,7 @@ export const DocumentRegistry: React.FC<DocumentRegistryProps> = ({ initialSearc
           {/* Desktop Bounded Sticky Table */}
           <div className="hidden md:block adaptive-table-container">
             <Table>
-              <TableHeader className="bg-slate-50/95 backdrop-blur-xs sticky top-0 z-10 shadow-2xs">
+              <TableHeader className="bg-slate-50 border-b">
                 <TableRow>
                   <TableHead className="text-right font-bold text-slate-800">صورة المسافر والاسم</TableHead>
                   <TableHead className="text-right font-bold text-slate-800">رقم الوثيقة ونوعها</TableHead>
@@ -521,8 +521,8 @@ export const DocumentRegistry: React.FC<DocumentRegistryProps> = ({ initialSearc
 
       {/* Modal: Register Document / Virtual OCR Scan */}
       <Dialog open={registerModalOpen} onOpenChange={setRegisterModalOpen}>
-        <DialogContent className="max-w-xl w-[95vw] max-h-[92dvh] p-0 flex flex-col overflow-hidden text-right" dir="rtl">
-          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 shrink-0 pl-10">
+        <DialogContent className="max-w-xl w-[95vw] max-h-[92dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region text-right" dir="rtl">
+          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 pl-10">
             <DialogTitle className="text-base sm:text-lg flex items-center gap-2">
               <ScanLine className="h-5 w-5 text-primary shrink-0" />
               <span>إدراج وثيقة رسمية أو مسح ضوئي جديد (OCR)</span>
@@ -532,7 +532,7 @@ export const DocumentRegistry: React.FC<DocumentRegistryProps> = ({ initialSearc
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden adaptive-scroll-region p-4 sm:p-5 space-y-4 text-xs">
+          <div className="p-4 sm:p-5 space-y-4 text-xs">
             <div className="bg-amber-50 border border-amber-200 p-3 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <div className="flex items-center gap-2">
                 <Sparkles className="h-5 w-5 text-amber-600 shrink-0" />
@@ -657,7 +657,7 @@ export const DocumentRegistry: React.FC<DocumentRegistryProps> = ({ initialSearc
             </div>
           </div>
 
-          <div className="shrink-0 p-3.5 sm:p-4 border-t bg-slate-50/95 backdrop-blur-xs flex flex-col-reverse sm:flex-row justify-end gap-2">
+          <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex flex-col-reverse sm:flex-row justify-end gap-2">
             <Button variant="outline" onClick={() => setRegisterModalOpen(false)} className="w-full sm:w-auto">إلغاء</Button>
             <Button onClick={handleSaveNewDocument} className="bg-primary hover:bg-primary/90 text-white font-bold w-full sm:w-auto">
               حفظ وإدراج في السجل السيادي
@@ -668,15 +668,15 @@ export const DocumentRegistry: React.FC<DocumentRegistryProps> = ({ initialSearc
 
       {/* Modal: Document Details */}
       <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
-        <DialogContent className="max-w-xl w-[95vw] max-h-[92dvh] p-0 flex flex-col overflow-hidden text-right" dir="rtl">
-          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 shrink-0 pl-10">
+        <DialogContent className="max-w-xl w-[95vw] max-h-[92dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region text-right" dir="rtl">
+          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 pl-10">
             <DialogTitle className="text-base sm:text-lg flex items-center gap-2">
               <FileCheck className="h-5 w-5 text-primary shrink-0" />
               <span>تفاصيل الوثيقة الرسمية وجواز السفر</span>
             </DialogTitle>
             <DialogDescription>عرض كامل لبيانات المسافر، الختم، وقوائم المباينة الأمنية.</DialogDescription>
           </DialogHeader>
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden adaptive-scroll-region p-4 sm:p-5">
+          <div className="p-4 sm:p-5">
             {selectedTraveler && (
               <div className="space-y-4 text-xs">
                 <div className="flex flex-col sm:flex-row sm:items-center gap-4 bg-slate-50 p-4 rounded-xl border">
@@ -720,7 +720,7 @@ export const DocumentRegistry: React.FC<DocumentRegistryProps> = ({ initialSearc
             )}
           </div>
           {selectedTraveler && (
-            <div className="shrink-0 p-3.5 sm:p-4 border-t bg-slate-50/95 backdrop-blur-xs flex flex-col-reverse sm:flex-row justify-end gap-2">
+            <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex flex-col-reverse sm:flex-row justify-end gap-2">
               <Button variant="outline" onClick={() => setDetailsOpen(false)} className="w-full sm:w-auto">إغلاق</Button>
               <Button onClick={() => { setDetailsOpen(false); handleVerifyPassport(selectedTraveler); }} className="gap-2 w-full sm:w-auto">
                 <ShieldCheck className="h-4 w-4" /> فحص وتحقق شامل
@@ -732,8 +732,8 @@ export const DocumentRegistry: React.FC<DocumentRegistryProps> = ({ initialSearc
 
       {/* Modal: Verification Result Modal */}
       <Dialog open={verificationModalOpen} onOpenChange={setVerificationModalOpen}>
-        <DialogContent className="max-w-md w-[95vw] max-h-[92dvh] p-0 flex flex-col overflow-hidden text-right" dir="rtl">
-          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 shrink-0 pl-10">
+        <DialogContent className="max-w-md w-[95vw] max-h-[92dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region text-right" dir="rtl">
+          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 pl-10">
             <DialogTitle className="flex items-center gap-2 text-base sm:text-lg">
               <ShieldCheck className="h-5 w-5 text-primary shrink-0" />
               <span>نتيجة الفحص والتحقق الآلي من الوثيقة</span>
@@ -741,7 +741,7 @@ export const DocumentRegistry: React.FC<DocumentRegistryProps> = ({ initialSearc
             <DialogDescription>نتيجة التدقيق في قاعدة البيانات المركزية وقوائم المباينة.</DialogDescription>
           </DialogHeader>
 
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden adaptive-scroll-region p-4 sm:p-5">
+          <div className="p-4 sm:p-5">
             {isVerifying ? (
               <div className="py-12 flex flex-col items-center justify-center space-y-3">
                 <RefreshCw className="h-8 w-8 text-primary animate-spin" />
@@ -784,7 +784,7 @@ export const DocumentRegistry: React.FC<DocumentRegistryProps> = ({ initialSearc
           </div>
 
           {!isVerifying && verificationResult && (
-            <div className="shrink-0 p-3.5 sm:p-4 border-t bg-slate-50/95 backdrop-blur-xs flex flex-col-reverse sm:flex-row justify-end gap-2">
+            <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex flex-col-reverse sm:flex-row justify-end gap-2">
               <Button variant="outline" onClick={() => setVerificationModalOpen(false)} className="w-full sm:w-auto">إغلاق</Button>
               {verifyingTraveler && (
                 <Button

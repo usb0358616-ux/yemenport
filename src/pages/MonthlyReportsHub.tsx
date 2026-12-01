@@ -621,7 +621,7 @@ export const MonthlyReportsHub = () => {
             </h3>
             <div className="border rounded-xl overflow-auto max-h-72 adaptive-scroll-region">
               <table className="w-full text-xs text-right">
-                <thead className="bg-slate-100 sticky top-0 z-10 font-bold text-slate-700 border-b">
+                <thead className="bg-slate-100 font-bold text-slate-700 border-b">
                   <tr>
                     <th className="p-2.5">الجنسية</th>
                     <th className="p-2.5 text-center">المسافرون</th>
@@ -659,7 +659,7 @@ export const MonthlyReportsHub = () => {
             </h3>
             <div className="border rounded-xl overflow-auto max-h-72 adaptive-scroll-region">
               <table className="w-full text-xs text-right">
-                <thead className="bg-slate-100 sticky top-0 z-10 font-bold text-slate-700 border-b">
+                <thead className="bg-slate-100 font-bold text-slate-700 border-b">
                   <tr>
                     <th className="p-2.5">الاسم</th>
                     <th className="p-2.5">الجنسية</th>
@@ -719,7 +719,7 @@ export const MonthlyReportsHub = () => {
           </div>
           <div className="hidden md:block print:block border rounded-xl overflow-auto max-h-72 print:max-h-none adaptive-scroll-region">
             <table className="w-full text-xs text-right">
-              <thead className="bg-slate-100 sticky top-0 z-10 font-bold text-slate-700 border-b">
+              <thead className="bg-slate-100 font-bold text-slate-700 border-b">
                 <tr>
                   <th className="p-2.5">رقم المذكرة / الرحلة</th>
                   <th className="p-2.5">المنظمة / الجهة</th>
@@ -831,7 +831,7 @@ export const MonthlyReportsHub = () => {
             </h3>
             <div className="border rounded-xl overflow-auto max-h-72 adaptive-scroll-region">
               <table className="w-full text-xs text-right">
-                <thead className="bg-slate-100 sticky top-0 z-10 font-bold text-slate-700 border-b">
+                <thead className="bg-slate-100 font-bold text-slate-700 border-b">
                   <tr>
                     <th className="p-2.5">المحضر</th>
                     <th className="p-2.5">الاسم</th>
@@ -869,7 +869,7 @@ export const MonthlyReportsHub = () => {
             </h3>
             <div className="border rounded-xl overflow-auto max-h-72 adaptive-scroll-region">
               <table className="w-full text-xs text-right">
-                <thead className="bg-slate-100 sticky top-0 z-10 font-bold text-slate-700 border-b">
+                <thead className="bg-slate-100 font-bold text-slate-700 border-b">
                   <tr>
                     <th className="p-2.5">المسافر</th>
                     <th className="p-2.5">رقم الجواز</th>
@@ -915,7 +915,7 @@ export const MonthlyReportsHub = () => {
             </h3>
             <div className="border rounded-xl overflow-auto max-h-72 adaptive-scroll-region">
               <table className="w-full text-xs text-right">
-                <thead className="bg-slate-100 sticky top-0 z-10 font-bold text-slate-700 border-b">
+                <thead className="bg-slate-100 font-bold text-slate-700 border-b">
                   <tr>
                     <th className="p-2.5">صاحب الجواز</th>
                     <th className="p-2.5">رقم الجواز</th>
@@ -1015,15 +1015,15 @@ export const MonthlyReportsHub = () => {
 
       {/* Dialog to Edit Signatories */}
       <Dialog open={signatoriesDialogOpen} onOpenChange={setSignatoriesDialogOpen}>
-        <DialogContent className="max-w-md w-[95vw] max-h-[92dvh] p-0 flex flex-col overflow-hidden text-right" dir="rtl">
-          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 shrink-0 pl-10">
+        <DialogContent className="max-w-md w-[95vw] max-h-[92dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region text-right" dir="rtl">
+          <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 pl-10">
             <DialogTitle>تحديد أسماء ورتب المسؤولين الموقعين</DialogTitle>
             <DialogDescription>
               أدخل أسماء ورتب الضباط والمسؤولين الحقيقيين المعنيين بإعداد واعتماد التقرير الشهري.
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden adaptive-scroll-region p-4 sm:p-5 space-y-4 text-xs">
+          <div className="p-4 sm:p-5 space-y-4 text-xs">
             <div>
               <label className="text-slate-700 font-bold block mb-1">مُعد التقرير:</label>
               <Input
@@ -1052,7 +1052,7 @@ export const MonthlyReportsHub = () => {
             </div>
           </div>
 
-          <div className="shrink-0 p-3.5 sm:p-4 border-t bg-slate-50/95 backdrop-blur-xs flex justify-end gap-2">
+          <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setSignatoriesDialogOpen(false)}>إلغاء</Button>
             <Button onClick={handleSaveSignatories} className="bg-primary hover:bg-primary/90 text-white font-bold">
               حفظ واعتماد الأسماء

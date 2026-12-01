@@ -90,8 +90,8 @@ export const MapsGroundingModal: React.FC<MapsGroundingModalProps> = ({
 
   return (
     <Dialog open={isOpen} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="max-w-2xl w-[95vw] max-h-[90dvh] p-0 flex flex-col overflow-hidden text-right" dir="rtl">
-        <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20 shrink-0 pl-10">
+      <DialogContent className="max-w-2xl w-[95vw] max-h-[90dvh] p-0 overflow-y-auto overflow-x-auto adaptive-scroll-region text-right" dir="rtl">
+        <DialogHeader className="p-4 sm:p-5 border-b bg-muted/20">
           <DialogTitle className="flex items-center gap-2 text-base font-bold text-slate-900">
             <MapPin className="h-5 w-5 text-emerald-600 shrink-0" />
             <span>{contextTitle}</span>
@@ -101,7 +101,7 @@ export const MapsGroundingModal: React.FC<MapsGroundingModalProps> = ({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex-1 min-h-0 overflow-y-auto adaptive-scroll-region p-4 sm:p-5 space-y-4 text-xs">
+        <div className="p-4 sm:p-5 space-y-4 text-xs">
           {/* Presets */}
           <div className="space-y-1.5">
             <span className="text-[11px] font-bold text-slate-500 block">استعلامات سريعة شائعة:</span>
@@ -230,7 +230,7 @@ export const MapsGroundingModal: React.FC<MapsGroundingModalProps> = ({
           )}
         </div>
 
-        <div className="shrink-0 p-3.5 border-t bg-slate-50 flex justify-end">
+        <div className="p-3.5 border-t bg-slate-50 flex justify-end">
           <Button type="button" variant="outline" onClick={onClose}>
             إغلاق
           </Button>

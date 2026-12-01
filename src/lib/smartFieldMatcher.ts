@@ -59,6 +59,8 @@ export const FIELD_SYNONYMS = {
     'passport holder',
     'client name',
     'person name',
+    'pax name',
+    'traveller name',
     'routings / names'
   ],
 
@@ -131,6 +133,9 @@ export const FIELD_SYNONYMS = {
     'document number',
     'document no',
     'doc no',
+    'passport #',
+    'passport nr',
+    'id/pp',
     'residence no',
     'residence number',
     'unhcr number'
@@ -281,6 +286,8 @@ export const FIELD_SYNONYMS = {
     'agency',
     'org.',
     'org',
+    'agency / org',
+    'org / agency',
     'carrier',
     'travel agent',
     'travel agency',
@@ -376,6 +383,14 @@ export const FIELD_SYNONYMS = {
     'رقم القيد',
     'رقم الإحالة',
     'pax id nr',
+    'pax id',
+    'book no',
+    'book no.',
+    'booking number',
+    'account #',
+    'account no',
+    'project',
+    'projet',
     'request number',
     'batch number',
     'reference'
@@ -414,6 +429,7 @@ export const FIELD_SYNONYMS = {
     'section / job title',
     'job title',
     'pax sub category',
+    'pax category',
     'مهنة المسافر',
     'مهنة الوافد',
     'طبيعة العمل',
@@ -761,7 +777,8 @@ export type SovereignDepartment =
   | 'foreigners'
   | 'mofa_visas'
   | 'reports'
-  | 'permits';
+  | 'permits'
+  | 'correspondence';
 
 export interface DepartmentDetectionResult {
   suggestedDepartment: SovereignDepartment;
@@ -843,7 +860,16 @@ export function detectSuggestedDepartment(
       ? records.filter(r => !r.country || normalizeArabic(r.country).includes('يمن')).length / records.length
       : 1;
 
-  if (hasAgencyCol && (hasVisaCol || hasReturnOrExitCol) && yemeniRatio >= 0.6) {
+  const isFlightOrCargoManifest =
+    normAll.includes('flight manifest') ||
+    normAll.includes('passenger manifest') ||
+    normAll.includes('freight manifest') ||
+    normAll.includes('pax manifest') ||
+    normAll.includes('uno132h') ||
+    normAll.includes('air-tec') ||
+    normAll.includes('unhas');
+
+  if (hasAgencyCol && (hasVisaCol || hasReturnOrExitCol) && yemeniRatio >= 0.6 && !isFlightOrCargoManifest) {
     return {
       suggestedDepartment: 'travelers',
       label: 'التأشيرات الصادرة لليمنيين ووكالات السفر',
@@ -860,6 +886,7 @@ export function detectSuggestedDepartment(
     mofa_visas: 0,
     reports: 0,
     permits: 0,
+    correspondence: 0,
     travelers: 10
   };
 
@@ -870,9 +897,11 @@ export function detectSuggestedDepartment(
 
   const mofaKeywords = [
     'وزارة الخارجية', 'دائرة المراسم', 'مذكرة خارجية', 'مانيفست', 'manifest',
-    'flight manifest', 'msf', 'أطباء بلا حدود', 'echo', 'المفوضية الأوروبية',
-    'أمم متحدة', 'united nations', 'laissez-passer', 'osesgy', 'برامج التغذية', 'wfp',
-    'ocha', 'undp', 'دبلوماسية'
+    'flight manifest', 'passenger manifest', 'freight manifest', 'pax manifest',
+    'uno132h', 'air-tec', 'airtec', 'unhas', 'callsign', 'call sign', 'awb#', 'pax id nr',
+    'msf', 'msfb', 'msfch', 'أطباء بلا حدود', 'echo', 'undss', 'unfpa', 'war child',
+    'المفوضية الأوروبية', 'أمم متحدة', 'united nations', 'laissez-passer', 'osesgy',
+    'برامج التغذية', 'wfp', 'ocha', 'undp', 'دبلوماسية'
   ];
 
   const refugeeKeywords = [
@@ -887,11 +916,18 @@ export function detectSuggestedDepartment(
 
   const seizureKeywords = [
     'محضر ضبط', 'جواز محتجز', 'تزوير', 'اشتباه تزوير', 'إحالة نيابة',
-    'قضية ضبط', 'مضبوطات', 'حظر سفر', 'تعميم أمني', 'تحريز', 'محرز', 'نقطة يسلح', 'الحزام الأمني'
+    'قضية ضبط', 'مضبوطات', 'حظر سفر', 'تعميم أمني', 'تحريز', 'محرز', 'نقطة يسلح',
+    'الحزام الأمني', 'شعبة النقل والمنافذ', 'استلمت الجوازين', 'بدون تصريح'
   ];
 
   const permitKeywords = [
-    'تصريح تنقل', 'خط السير', 'نقاط التفتيش', 'تحرك وفد', 'مرافقة أمنية', 'أمر مهمة', 'internal movement'
+    'تصريح تنقل', 'تصريح مرور', 'خط السير', 'نقاط التفتيش', 'تحرك وفد', 'مرافقة أمنية', 'أمر مهمة', 'internal movement'
+  ];
+
+  const correspondenceKeywords = [
+    'طلب تسليم جواز', 'طلب تسليم جوازات', 'نرجو التكرم بالإفراج', 'نرجو التكرم بالافراج',
+    'نرجو التكرم بتسليم', 'إقرار استلام', 'اقرار استلام', 'استلمت الجواز الأصل',
+    'استلمت الجواز الاصل', 'مذكرة رسمية', 'برقية داخلية', 'طلب تحري أمني', 'بصفتي الأخ'
   ];
 
   const reportKeywords = [
@@ -899,25 +935,28 @@ export function detectSuggestedDepartment(
   ];
 
   foreignerKeywords.forEach(k => {
-    if (allText.includes(k)) scores.foreigners += 25;
+    if (allText.includes(normalizeArabic(k))) scores.foreigners += 25;
   });
   mofaKeywords.forEach(k => {
-    if (allText.includes(k)) scores.mofa_visas += 35;
+    if (allText.includes(normalizeArabic(k))) scores.mofa_visas += 35;
   });
   refugeeKeywords.forEach(k => {
-    if (allText.includes(k)) scores.refugees += 35;
+    if (allText.includes(normalizeArabic(k))) scores.refugees += 35;
   });
   migrantKeywords.forEach(k => {
-    if (allText.includes(k)) scores.migrants += 35;
+    if (allText.includes(normalizeArabic(k))) scores.migrants += 35;
   });
   seizureKeywords.forEach(k => {
-    if (allText.includes(k)) scores.seizures += 40;
+    if (normAll.includes(normalizeArabic(k))) scores.seizures += 40;
   });
   permitKeywords.forEach(k => {
-    if (allText.includes(k)) scores.permits += 35;
+    if (normAll.includes(normalizeArabic(k)) && !normAll.includes('بدون تصريح')) scores.permits += 35;
+  });
+  correspondenceKeywords.forEach(k => {
+    if (normAll.includes(normalizeArabic(k))) scores.correspondence += 45;
   });
   reportKeywords.forEach(k => {
-    if (allText.includes(k)) scores.reports += 30;
+    if (normAll.includes(normalizeArabic(k))) scores.reports += 30;
   });
 
   // فحص نسب الجنسيات في السجلات
@@ -957,6 +996,7 @@ export function detectSuggestedDepartment(
 
   const departments: SovereignDepartment[] = [
     'seizures',
+    'correspondence',
     'mofa_visas',
     'permits',
     'reports',
@@ -1003,6 +1043,10 @@ export function detectSuggestedDepartment(
     reports: {
       label: 'بلاغات الضبط والتقارير الميدانية',
       reason: 'تم رصد تقرير إرسالية أو ملخص إجمالي أو تعميم أمني'
+    },
+    correspondence: {
+      label: 'وحدة المكاتبات والطلبات وإقرارات التسليم',
+      reason: 'تم رصد مذكرة رسمية، طلب إفراج/تسليم جوازات من وكالة سفر، أو إقرار استلام جواز موقّع'
     }
   };
 

@@ -22,10 +22,15 @@ const BULK_KEYS = new Set<string>([
   'sovereign_companies',
   'sovereign_correspondence',
   'sovereign_audit_logs',
+  'sovereign_port_officers',
   'movements',
   'sovereign_ai_brain_memory',
-  'sovereign_live_watchlist_alerts'
+  'sovereign_live_watchlist_alerts',
+  'sovereign_upload_batches',
+  'sovereign_firebase_sync_meta'
 ]);
+
+export const SOVEREIGN_KV_CHANGED_EVENT = 'sovereign:kv_changed';
 
 const memoryCache = new Map<string, string>();
 let idbInstance: IDBDatabase | null = null;
@@ -184,6 +189,15 @@ export async function initSovereignStorage(): Promise<void> {
         }
       }
     }
+
+    // Request persistent browser storage so the browser never evicts IndexedDB under high upload volume
+    if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
+      try {
+        await navigator.storage.persist();
+      } catch {
+        // ignore if unsupported in current iframe permissions
+      }
+    }
   })();
 
   return initPromise;
@@ -213,7 +227,7 @@ export function kvGet(key: string): string | null {
 /**
  * كتابة متزامنة فورية في الذاكرة + حفظ غير متزامن دائم في IndexedDB بدون أي قيود 5MB
  */
-export function kvSet(key: string, value: string): void {
+export function kvSet(key: string, value: string, options?: { silentSync?: boolean }): void {
   const strVal = String(value);
   memoryCache.set(key, strVal);
 
@@ -245,6 +259,57 @@ export function kvSet(key: string, value: string): void {
       // keep in memoryCache without crashing
     }
   }
+
+  if (!options?.silentSync && typeof window !== 'undefined' && BULK_KEYS.has(key) && key !== 'sovereign_firebase_sync_meta') {
+    queueMicrotask(() => {
+      try {
+        window.dispatchEvent(new CustomEvent(SOVEREIGN_KV_CHANGED_EVENT, { detail: { key } }));
+      } catch {
+        // ignore
+      }
+    });
+  }
+}
+
+export async function compressDataUrlImage(
+  dataUrl: string,
+  maxDim = 1400,
+  quality = 0.78
+): Promise<string> {
+  if (typeof document === 'undefined' || !dataUrl.startsWith('data:image/')) {
+    return dataUrl;
+  }
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        let w = img.naturalWidth || img.width;
+        let h = img.naturalHeight || img.height;
+        if (w > maxDim || h > maxDim) {
+          const ratio = Math.min(maxDim / w, maxDim / h);
+          w = Math.max(1, Math.round(w * ratio));
+          h = Math.max(1, Math.round(h * ratio));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        const compressed = canvas.toDataURL('image/jpeg', quality);
+        canvas.width = 0;
+        canvas.height = 0;
+        resolve(compressed.length < dataUrl.length ? compressed : dataUrl);
+      } catch {
+        resolve(dataUrl);
+      }
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
 }
 
 export function kvRemove(key: string): void {
