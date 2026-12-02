@@ -20,7 +20,7 @@ const Login = () => {
   const { signInWithGoogle } = useFirebaseSync();
 
   // Ensure seeded users exist on first visit
-  const quickAccounts = getManagedUsers().filter(u => u.status === 'نشط').slice(0, 4);
+  const quickAccounts = getManagedUsers().filter(u => u.status === 'نشط').slice(0, 6);
 
   const performLogin = (u: string, p: string) => {
     setIsLoading(true);

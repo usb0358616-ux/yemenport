@@ -26,9 +26,15 @@ export type Permission =
   | 'manage_officers'
   | 'manage_users_roles'
   | 'view_audit_logs'
-  | 'manage_settings';
+  | 'manage_settings'
+  | 'branch_verify_osint'
+  | 'governorate_approve_permit'
+  | 'scan_field_qr'
+  | 'manage_sponsors_deposits'
+  | 'manage_shifts';
 
 export type RoleCategory = 'supervisor' | 'officer' | 'data_entry';
+export type GovernanceTier = 'governorate_director' | 'branch_supervisor' | 'data_entry';
 
 export interface ManagedUserAccount {
   id: string;
@@ -53,6 +59,11 @@ export const PERMISSION_DEFINITIONS: Array<{
   { key: 'create_edit_traveler', label: 'إدخال وتعديل بيانات المسافرين', description: 'تسجيل المسافرين ومسح الجوازات OCR' },
   { key: 'delete_traveler', label: 'حذف سجلات المسافرين', description: 'صلاحية الإزالة النهائية للسجلات' },
   { key: 'approve_travel_ban', label: 'اعتماد المنع من السفر والمباينة', description: 'تغيير السماح بالسفر (ممنوع / مسموح)' },
+  { key: 'branch_verify_osint', label: 'التشييك وتدقيق الفروع (المرحلة 2)', description: 'مراجعة فحص OSINT وإحالة استخبارات الشرطة والترفيع للمحافظة' },
+  { key: 'governorate_approve_permit', label: 'الاعتماد السيادي للمحافظات (المرحلة 3)', description: 'الاعتماد النهائي أو الرفض المسبب لأذونات الدخول المسبق' },
+  { key: 'scan_field_qr', label: 'الماسح الميداني وتتبع QR والمغادرة', description: 'قراءة باركود النقاط وتسجيل الزمان والمكان وإغلاق المغادرة' },
+  { key: 'manage_sponsors_deposits', label: 'الضامن المحلي والفنادق وبطاقة الضمان', description: 'ربط الضامن وتأكيد إخطار 24 ساعة وتسوية الجوازات المحتجزة' },
+  { key: 'manage_shifts', label: 'إدارة مناوبات الضباط 24 ساعة', description: 'توثيق تسليم واستلام النوبات بالمنفذ' },
   { key: 'view_reports', label: 'متابعة بلاغات الضبط', description: 'عرض البلاغات والتحريات الأمنية' },
   { key: 'manage_reports', label: 'اعتماد وإحالة بلاغات الضبط', description: 'تعديل حالة البلاغات واعتمادها أو حذفها' },
   { key: 'import_documents', label: 'الاستيراد الموحد (Excel/PDF/OCR)', description: 'استيراد الكشوفات وملفات الجوازات' },
@@ -69,24 +80,46 @@ export const ROLE_PERMISSIONS: Record<SovereignUserRole, Permission[]> = {
   'مدير عام': ALL_PERMISSIONS,
   'آدمن': ALL_PERMISSIONS,
   'نائب مدير عام': ALL_PERMISSIONS,
-  'مدير إدارة': [
+  'مسؤول محافظة': [
     'view_travelers',
     'create_edit_traveler',
-    'delete_traveler',
     'approve_travel_ban',
+    'branch_verify_osint',
+    'governorate_approve_permit',
+    'scan_field_qr',
+    'manage_sponsors_deposits',
+    'manage_shifts',
     'view_reports',
     'manage_reports',
     'import_documents',
     'export_data',
     'manage_officers',
-    'manage_users_roles',
-    'view_audit_logs',
-    'manage_settings'
+    'view_audit_logs'
+  ],
+  'مدير إدارة': ALL_PERMISSIONS,
+  'مسؤول فرع': [
+    'view_travelers',
+    'create_edit_traveler',
+    'approve_travel_ban',
+    'branch_verify_osint',
+    'scan_field_qr',
+    'manage_sponsors_deposits',
+    'manage_shifts',
+    'view_reports',
+    'manage_reports',
+    'import_documents',
+    'export_data',
+    'manage_officers',
+    'view_audit_logs'
   ],
   'رئيس قسم': [
     'view_travelers',
     'create_edit_traveler',
     'approve_travel_ban',
+    'branch_verify_osint',
+    'scan_field_qr',
+    'manage_sponsors_deposits',
+    'manage_shifts',
     'view_reports',
     'manage_reports',
     'import_documents',
@@ -98,6 +131,9 @@ export const ROLE_PERMISSIONS: Record<SovereignUserRole, Permission[]> = {
     'view_travelers',
     'create_edit_traveler',
     'approve_travel_ban',
+    'branch_verify_osint',
+    'scan_field_qr',
+    'manage_sponsors_deposits',
     'view_reports',
     'manage_reports',
     'import_documents',
@@ -108,6 +144,9 @@ export const ROLE_PERMISSIONS: Record<SovereignUserRole, Permission[]> = {
     'view_travelers',
     'create_edit_traveler',
     'approve_travel_ban',
+    'branch_verify_osint',
+    'scan_field_qr',
+    'manage_sponsors_deposits',
     'view_reports',
     'manage_reports',
     'import_documents',
@@ -118,6 +157,8 @@ export const ROLE_PERMISSIONS: Record<SovereignUserRole, Permission[]> = {
     'view_travelers',
     'create_edit_traveler',
     'approve_travel_ban',
+    'scan_field_qr',
+    'manage_sponsors_deposits',
     'view_reports',
     'import_documents',
     'export_data'
@@ -125,12 +166,16 @@ export const ROLE_PERMISSIONS: Record<SovereignUserRole, Permission[]> = {
   'موظف إدخال بيانات': [
     'view_travelers',
     'create_edit_traveler',
+    'scan_field_qr',
+    'manage_sponsors_deposits',
     'view_reports',
     'import_documents'
   ],
   'مدخل بيانات': [
     'view_travelers',
     'create_edit_traveler',
+    'scan_field_qr',
+    'manage_sponsors_deposits',
     'view_reports',
     'import_documents'
   ]
@@ -141,7 +186,9 @@ export function getRoleCategory(role?: SovereignUserRole): RoleCategory {
     case 'مدير عام':
     case 'آدمن':
     case 'نائب مدير عام':
+    case 'مسؤول محافظة':
     case 'مدير إدارة':
+    case 'مسؤول فرع':
     case 'رئيس قسم':
       return 'supervisor';
     case 'محقق أول':
@@ -151,6 +198,32 @@ export function getRoleCategory(role?: SovereignUserRole): RoleCategory {
     default:
       return 'data_entry';
   }
+}
+
+export function getGovernanceTier(role?: SovereignUserRole): GovernanceTier {
+  switch (role) {
+    case 'مدير عام':
+    case 'آدمن':
+    case 'نائب مدير عام':
+    case 'مسؤول محافظة':
+    case 'مدير إدارة':
+      return 'governorate_director';
+    case 'مسؤول فرع':
+    case 'رئيس قسم':
+    case 'محقق أول':
+    case 'ضابط':
+    case 'محقق ميداني':
+      return 'branch_supervisor';
+    default:
+      return 'data_entry';
+  }
+}
+
+export function getGovernanceTierLabel(role?: SovereignUserRole): string {
+  const tier = getGovernanceTier(role);
+  if (tier === 'governorate_director') return 'المرحلة 3: مسؤول محافظة / اعتماد سيادي';
+  if (tier === 'branch_supervisor') return 'المرحلة 2: مسؤول فرع / تشييك وتحري';
+  return 'المرحلة 1: مدخل بيانات / تجهيز';
 }
 
 export function getRoleCategoryLabel(role?: SovereignUserRole): string {
@@ -203,6 +276,30 @@ function buildSeededUsers(): ManagedUserAccount[] {
       updatedAt: now
     },
     {
+      id: 'usr-gov',
+      username: 'governorate',
+      passwordHash: defaultHash,
+      name: 'مسؤول المحافظة للاعتماد النهائي',
+      role: 'مسؤول محافظة',
+      portOrDepartment: 'إدارة الجوازات والرقابة - أمانة العاصمة صنعاء',
+      militaryNumber: '10110',
+      status: 'نشط',
+      createdAt: now,
+      updatedAt: now
+    },
+    {
+      id: 'usr-branch',
+      username: 'branch',
+      passwordHash: defaultHash,
+      name: 'مسؤول الفرع للتشييك والتحري',
+      role: 'مسؤول فرع',
+      portOrDepartment: 'فرع مطار صنعاء الدولي والمنفذ الميداني',
+      militaryNumber: '10205',
+      status: 'نشط',
+      createdAt: now,
+      updatedAt: now
+    },
+    {
       id: 'usr-2',
       username: 'supervisor',
       passwordHash: defaultHash,
@@ -247,6 +344,14 @@ export function getManagedUsers(): ManagedUserAccount[] {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
+        const seeded = buildSeededUsers();
+        const existingUsernames = new Set(parsed.map((u: ManagedUserAccount) => u.username.toLowerCase()));
+        const missingDefaults = seeded.filter(s => !existingUsernames.has(s.username.toLowerCase()));
+        if (missingDefaults.length > 0) {
+          const merged = [...parsed, ...missingDefaults];
+          saveManagedUsers(merged);
+          return merged;
+        }
         return parsed;
       }
     }

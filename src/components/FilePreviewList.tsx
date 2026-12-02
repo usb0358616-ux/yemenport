@@ -149,7 +149,7 @@ export const FilePreviewList: React.FC<FilePreviewListProps> = ({
   title = 'الملفات المختارة قبل التحليل',
   startButtonLabel,
   variant = 'inline',
-  maxHeightClass = 'max-h-56 sm:max-h-64',
+  maxHeightClass = 'max-h-none',
   className = ''
 }) => {
   if (!files || files.length === 0) return null;
@@ -257,9 +257,9 @@ export const FilePreviewList: React.FC<FilePreviewListProps> = ({
         </div>
       </div>
 
-      {/* Scrollable Selected Files Region */}
+      {/* Selected Files Region */}
       <div
-        className={`overflow-y-auto adaptive-scroll-region divide-y divide-slate-100 dark:divide-slate-800 ${maxHeightClass}`}
+        className={`divide-y divide-slate-100 dark:divide-slate-800 ${maxHeightClass}`}
       >
         {files.map(item => {
           const fileName = item.name || item.file?.name || 'ملف بدون اسم';
@@ -471,7 +471,7 @@ export const ImportButtonWithPreview: React.FC<ImportButtonWithPreviewProps> = (
           onStartAnalysis={handleStartComprehensiveAnalysis}
           title="معاينة الملفات قبل التحليل الشامل"
           className={`w-full sm:min-w-[400px] max-w-xl ${previewContainerClassName}`}
-          maxHeightClass="max-h-52"
+          maxHeightClass="max-h-none"
         />
       )}
     </div>

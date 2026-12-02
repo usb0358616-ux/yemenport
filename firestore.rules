@@ -588,6 +588,46 @@ service cloud.firestore {
       allow delete: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
     }
 
+    match /preEntryPermits/{docId} {
+      allow get: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'preEntryPermits') && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time;
+      allow update: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'preEntryPermits') && incoming().id == existing().id && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (isAdmin() || (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['primaryTitle', 'identifier', 'status', 'attachmentBatchId', 'payload', 'recordUpdatedAt', 'updatedAt'])));
+      allow delete: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    match /qrCheckpoints/{docId} {
+      allow get: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'qrCheckpoints') && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time;
+      allow update: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'qrCheckpoints') && incoming().id == existing().id && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (isAdmin() || (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['primaryTitle', 'identifier', 'status', 'attachmentBatchId', 'payload', 'recordUpdatedAt', 'updatedAt'])));
+      allow delete: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    match /sponsorControls/{docId} {
+      allow get: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'sponsorControls') && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time;
+      allow update: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'sponsorControls') && incoming().id == existing().id && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (isAdmin() || (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['primaryTitle', 'identifier', 'status', 'attachmentBatchId', 'payload', 'recordUpdatedAt', 'updatedAt'])));
+      allow delete: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    match /heldPassports/{docId} {
+      allow get: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'heldPassports') && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time;
+      allow update: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'heldPassports') && incoming().id == existing().id && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (isAdmin() || (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['primaryTitle', 'identifier', 'status', 'attachmentBatchId', 'payload', 'recordUpdatedAt', 'updatedAt'])));
+      allow delete: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    match /officerShifts/{docId} {
+      allow get: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'officerShifts') && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time;
+      allow update: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'officerShifts') && incoming().id == existing().id && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (isAdmin() || (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['primaryTitle', 'identifier', 'status', 'attachmentBatchId', 'payload', 'recordUpdatedAt', 'updatedAt'])));
+      allow delete: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
     // 12. Append-Only Audit Logs
     match /auditLogs/{logId} {
       allow get: if isValidId(logId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));

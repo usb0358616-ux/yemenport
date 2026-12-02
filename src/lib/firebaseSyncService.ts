@@ -26,6 +26,7 @@ import {
   clampStr,
   db,
   handleFirestoreError,
+  isQuotaExceededError,
   OperationType,
   sanitizeFirestoreId,
 } from './firebase';
@@ -55,6 +56,11 @@ export const SYNC_MODULES: SyncModuleDescriptor[] = [
   { storageKey: 'sovereign_correspondence', collectionName: 'correspondence', label: 'المكاتبات الرسمية', kind: 'sovereign', moduleKey: 'correspondence' },
   { storageKey: 'movements', collectionName: 'movements', label: 'حركة الأطقم', kind: 'sovereign', moduleKey: 'movements' },
   { storageKey: 'sovereign_port_officers', collectionName: 'portOfficers', label: 'ضباط المنافذ', kind: 'sovereign', moduleKey: 'portOfficers' },
+  { storageKey: 'pre_entry_permits', collectionName: 'preEntryPermits', label: 'أذونات الدخول المسبق وOSINT', kind: 'sovereign', moduleKey: 'preEntryPermits' },
+  { storageKey: 'qr_checkpoint_events', collectionName: 'qrCheckpoints', label: 'نقاط تتبع باركود QR والمغادرة', kind: 'sovereign', moduleKey: 'qrCheckpoints' },
+  { storageKey: 'sponsor_stay_controls', collectionName: 'sponsorControls', label: 'الضامن المحلي والفنادق وبطاقات الضمان', kind: 'sovereign', moduleKey: 'sponsorControls' },
+  { storageKey: 'held_passport_settlements', collectionName: 'heldPassports', label: 'تسوية الجوازات المحتجزة', kind: 'sovereign', moduleKey: 'heldPassports' },
+  { storageKey: 'officer_shift_roster', collectionName: 'officerShifts', label: 'مناوبات الضباط 24 ساعة', kind: 'sovereign', moduleKey: 'officerShifts' },
   { storageKey: 'sovereign_audit_logs', collectionName: 'auditLogs', label: 'سجلات التدقيق', kind: 'auditLogs' },
 ];
 
@@ -97,6 +103,17 @@ interface RemoteDocMeta {
 const FIREBASE_SYNC_META_KEY = 'sovereign_firebase_sync_meta';
 const UPLOAD_BATCHES_LOCAL_KEY = 'sovereign_upload_batches';
 const MAX_BATCH_OPS = 320; // Safe ceiling under Firestore's 500-write batch limit
+const DEFAULT_QUOTA_COOLDOWN_MS = 30 * 60 * 1000;
+
+const ensuredProfileUids = new Set<string>();
+const remoteMetaByModule = new Map<string, Map<string, RemoteDocMeta>>();
+
+export interface StoredSyncMeta {
+  lastSyncAt?: string;
+  autoSync?: boolean;
+  lastStats?: FullSyncResult;
+  quotaBlockedUntil?: number;
+}
 
 export function getSavedUploadBatches(): UploadBatchSummary[] {
   const raw = kvGet(UPLOAD_BATCHES_LOCAL_KEY);
@@ -114,7 +131,7 @@ function saveUploadBatchSummary(summary: UploadBatchSummary) {
   kvSet(UPLOAD_BATCHES_LOCAL_KEY, JSON.stringify([summary, ...existing].slice(0, 100)), { silentSync: true });
 }
 
-export function getStoredSyncMeta(): { lastSyncAt?: string; autoSync?: boolean; lastStats?: FullSyncResult } {
+export function getStoredSyncMeta(): StoredSyncMeta {
   const raw = kvGet(FIREBASE_SYNC_META_KEY);
   if (!raw) return { autoSync: true };
   try {
@@ -125,9 +142,35 @@ export function getStoredSyncMeta(): { lastSyncAt?: string; autoSync?: boolean; 
   }
 }
 
-export function saveStoredSyncMeta(meta: { lastSyncAt?: string; autoSync?: boolean; lastStats?: FullSyncResult }) {
+export function saveStoredSyncMeta(meta: StoredSyncMeta) {
   const current = getStoredSyncMeta();
   kvSet(FIREBASE_SYNC_META_KEY, JSON.stringify({ ...current, ...meta }), { silentSync: true });
+}
+
+export function getQuotaBlockedUntil(): number {
+  const meta = getStoredSyncMeta();
+  return typeof meta.quotaBlockedUntil === 'number' ? meta.quotaBlockedUntil : 0;
+}
+
+export function isFirestoreQuotaBlocked(): boolean {
+  return getQuotaBlockedUntil() > Date.now();
+}
+
+export function markFirestoreQuotaBlocked(durationMs = DEFAULT_QUOTA_COOLDOWN_MS): number {
+  const until = Date.now() + durationMs;
+  saveStoredSyncMeta({ quotaBlockedUntil: until });
+  return until;
+}
+
+export function clearFirestoreQuotaBlock(): void {
+  saveStoredSyncMeta({ quotaBlockedUntil: 0 });
+}
+
+function handleAndCheckQuota(err: unknown, op: OperationType, path: string): never {
+  if (isQuotaExceededError(err)) {
+    markFirestoreQuotaBlocked();
+  }
+  return handleFirestoreError(err, op, path);
 }
 
 function readLocalRecords(storageKey: string): Record<string, any>[] {
@@ -230,6 +273,10 @@ export function buildModuleQuery(collectionName: string, user: User) {
  */
 export async function ensureFirebaseUserProfile(user: User, displayNameOverride?: string): Promise<void> {
   if (!user.emailVerified) return;
+  if (ensuredProfileUids.has(user.uid) && !displayNameOverride) return;
+  if (isFirestoreQuotaBlocked()) {
+    throw new Error('Quota limit exceeded: Firestore daily read quota is currently exhausted.');
+  }
 
   const isBootstrap = user.email === BOOTSTRAP_ADMIN_EMAIL;
   const userDocRef = doc(db, 'users', user.uid);
@@ -251,31 +298,43 @@ export async function ensureFirebaseUserProfile(user: User, displayNameOverride?
       });
     } else {
       const prev = existingProfile.data();
-      await setDoc(userDocRef, {
-        uid: user.uid,
-        displayName,
-        role: prev.role || (isBootstrap ? 'admin' : 'officer'),
-        portOrDepartment,
-        status: prev.status || 'active',
-        createdAt: prev.createdAt || serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      const targetRole = prev.role || (isBootstrap ? 'admin' : 'officer');
+      const targetStatus = prev.status || 'active';
+      if (
+        prev.displayName !== displayName ||
+        prev.portOrDepartment !== portOrDepartment ||
+        prev.role !== targetRole ||
+        prev.status !== targetStatus
+      ) {
+        await setDoc(userDocRef, {
+          uid: user.uid,
+          displayName,
+          role: targetRole,
+          portOrDepartment,
+          status: targetStatus,
+          createdAt: prev.createdAt || serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
     }
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}`);
+    handleAndCheckQuota(err, OperationType.WRITE, `users/${user.uid}`);
   }
 
   try {
     const existingPrivate = await getDoc(privateDocRef);
-    const createdAt = existingPrivate.exists() ? existingPrivate.data().createdAt : serverTimestamp();
-    await setDoc(privateDocRef, {
-      uid: user.uid,
-      email: clampStr(user.email || `${user.uid}@local.user`, 200),
-      createdAt,
-      updatedAt: serverTimestamp(),
-    });
+    const targetEmail = clampStr(user.email || `${user.uid}@local.user`, 200);
+    if (!existingPrivate.exists() || existingPrivate.data().email !== targetEmail) {
+      const createdAt = existingPrivate.exists() ? existingPrivate.data().createdAt : serverTimestamp();
+      await setDoc(privateDocRef, {
+        uid: user.uid,
+        email: targetEmail,
+        createdAt,
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `users/${user.uid}/private/contact`);
+    handleAndCheckQuota(err, OperationType.WRITE, `users/${user.uid}/private/contact`);
   }
 
   if (isBootstrap) {
@@ -292,9 +351,11 @@ export async function ensureFirebaseUserProfile(user: User, displayNameOverride?
         });
       }
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `admins/${user.uid}`);
+      handleAndCheckQuota(err, OperationType.WRITE, `admins/${user.uid}`);
     }
   }
+
+  ensuredProfileUids.add(user.uid);
 }
 
 /**
@@ -315,6 +376,9 @@ export async function syncUploadBatchChunked(
 ): Promise<UploadBatchSummary> {
   if (!user.emailVerified) {
     throw new Error('يجب توثيق البريد الإلكتروني لحساب Google قبل الرفع السحابي');
+  }
+  if (isFirestoreQuotaBlocked()) {
+    throw new Error('Quota limit exceeded: تم تعليق الرفع السحابي مؤقتاً بسبب استنفاد حصة Firestore اليومية.');
   }
 
   const batchId = sanitizeFirestoreId(`batch_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, 'batch');
@@ -340,7 +404,7 @@ export async function syncUploadBatchChunked(
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, `uploadBatches/${batchId}`);
+    handleAndCheckQuota(err, OperationType.CREATE, `uploadBatches/${batchId}`);
   }
 
   try {
@@ -371,8 +435,6 @@ export async function syncUploadBatchChunked(
       }
     }
 
-    const batchSnap = await getDoc(batchDocRef);
-    const parentCreatedAt = batchSnap.exists() ? batchSnap.data().createdAt : createdTs;
     await setDoc(batchDocRef, {
       id: batchId,
       ownerId: user.uid,
@@ -383,11 +445,11 @@ export async function syncUploadBatchChunked(
       recordsCount: Math.min(Math.max(0, Math.round(params.recordsCount)), 500_000),
       targetModule: clampStr(params.targetModule, 80, 'travelers'),
       status: 'completed',
-      createdAt: parentCreatedAt,
+      createdAt: createdTs,
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `uploadBatches/${batchId}/chunks`);
+    handleAndCheckQuota(err, OperationType.WRITE, `uploadBatches/${batchId}/chunks`);
   }
 
   if (onProgress) onProgress(100);
@@ -454,6 +516,9 @@ export async function syncAllModulesWithFirestore(
   if (!user.emailVerified) {
     throw new Error('حساب Google غير موثق البريد الإلكتروني');
   }
+  if (isFirestoreQuotaBlocked()) {
+    throw new Error('Quota limit exceeded: تم إيقاف المزامنة مؤقتاً لتجاوز حصة القراءة اليومية المجانية في Firestore.');
+  }
 
   const isBootstrap = user.email === BOOTSTRAP_ADMIN_EMAIL;
   await ensureFirebaseUserProfile(user);
@@ -488,8 +553,9 @@ export async function syncAllModulesWithFirestore(
         });
         cloudDomainRecords.push(extractDomainRecordFromDocData(desc, data));
       });
+      remoteMetaByModule.set(desc.collectionName, existingMetaMap);
     } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, desc.collectionName);
+      handleAndCheckQuota(err, OperationType.LIST, desc.collectionName);
     }
 
     const localList = readLocalRecords(desc.storageKey);
@@ -549,8 +615,17 @@ export async function syncAllModulesWithFirestore(
       }
       try {
         await batch.commit();
+        for (const item of slice) {
+          existingMetaMap.set(item.id, {
+            id: item.id,
+            ownerId: item.docData.ownerId || user.uid,
+            createdAt: item.docData.createdAt,
+            recordUpdatedAt: item.docData.recordUpdatedAt,
+            status: item.docData.status,
+          });
+        }
       } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, desc.collectionName);
+        handleAndCheckQuota(err, OperationType.WRITE, desc.collectionName);
       }
       if (i + MAX_BATCH_OPS < toPush.length) {
         await new Promise<void>(r => setTimeout(r, 0));
@@ -562,28 +637,34 @@ export async function syncAllModulesWithFirestore(
       collectionName: desc.collectionName,
       label: desc.label,
       localCount: merged.length,
-      cloudCount: existingMetaMap.size + toPush.filter(p => !existingMetaMap.has(p.id)).length,
+      cloudCount: existingMetaMap.size,
       pushedCount: toPush.length,
       pulledCount: pulledDelta,
     });
   }
 
   // Sync Evolving AI Brain Database (Rules & Knowledge Snapshot)
-  try {
-    if (onProgress) onProgress({ currentModule: 'قاعدة بيانات الدماغ الذكي', percent: 96 });
-    const brainSync = await syncBrainDatabaseWithFirestore(user);
-    totalPushed += brainSync.pushedCount;
-    totalPulled += brainSync.pulledCount;
-    stats.push({
-      collectionName: 'aiBrainRules',
-      label: 'قاعدة بيانات الدماغ الذكي',
-      localCount: brain.getAllKnowledgeRules().length,
-      cloudCount: brainSync.cloudRulesCount,
-      pushedCount: brainSync.pushedCount,
-      pulledCount: brainSync.pulledCount,
-    });
-  } catch (err) {
-    console.warn('Brain DB sync warning:', err);
+  if (!isFirestoreQuotaBlocked()) {
+    try {
+      if (onProgress) onProgress({ currentModule: 'قاعدة بيانات الدماغ الذكي', percent: 96 });
+      const brainSync = await syncBrainDatabaseWithFirestore(user);
+      totalPushed += brainSync.pushedCount;
+      totalPulled += brainSync.pulledCount;
+      stats.push({
+        collectionName: 'aiBrainRules',
+        label: 'قاعدة بيانات الدماغ الذكي',
+        localCount: brain.getAllKnowledgeRules().length,
+        cloudCount: brainSync.cloudRulesCount,
+        pushedCount: brainSync.pushedCount,
+        pulledCount: brainSync.pulledCount,
+      });
+    } catch (err) {
+      if (isQuotaExceededError(err)) {
+        markFirestoreQuotaBlocked();
+      } else {
+        console.warn('Brain DB sync warning:', err);
+      }
+    }
   }
 
   if (totalPulled > 0 && typeof window !== 'undefined') {
@@ -596,7 +677,7 @@ export async function syncAllModulesWithFirestore(
     totalPulled,
     modules: stats,
   };
-  saveStoredSyncMeta({ lastSyncAt: result.syncedAt, lastStats: result });
+  saveStoredSyncMeta({ lastSyncAt: result.syncedAt, lastStats: result, quotaBlockedUntil: 0 });
   if (onProgress) onProgress({ currentModule: 'اكتملت المزامنة', percent: 100 });
   return result;
 }
@@ -609,7 +690,9 @@ export async function syncBrainDatabaseWithFirestore(user: User): Promise<{
   pulledCount: number;
   cloudRulesCount: number;
 }> {
-  if (!user.emailVerified) return { pushedCount: 0, pulledCount: 0, cloudRulesCount: 0 };
+  if (!user.emailVerified || isFirestoreQuotaBlocked()) {
+    return { pushedCount: 0, pulledCount: 0, cloudRulesCount: 0 };
+  }
 
   const rulesQ = buildModuleQuery('aiBrainRules', user);
   const remoteRulesMeta = new Map<string, RemoteDocMeta>();
@@ -640,7 +723,7 @@ export async function syncBrainDatabaseWithFirestore(user: User): Promise<{
       });
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, 'aiBrainRules');
+    handleAndCheckQuota(err, OperationType.LIST, 'aiBrainRules');
   }
 
   const snapshotDocId = sanitizeFirestoreId(`brain_${user.uid}`, 'brain');
@@ -660,12 +743,12 @@ export async function syncBrainDatabaseWithFirestore(user: User): Promise<{
       remotePayload = sdata.payload && typeof sdata.payload === 'object' ? sdata.payload : {};
     }
   } catch (err) {
-    handleFirestoreError(err, OperationType.GET, `aiBrainSnapshots/${snapshotDocId}`);
+    handleAndCheckQuota(err, OperationType.GET, `aiBrainSnapshots/${snapshotDocId}`);
   }
 
   const localBeforeRules = brain.getAllKnowledgeRules().length;
   const mergedRemote = brain.mergeRemoteBrainSnapshot(remotePayload, remoteRules);
-  const pulledCount = mergedRemote ? Math.max(1, remoteRules.length + Object.keys(remotePayload).length ? 1 : 0) : 0;
+  const pulledCount = mergedRemote ? Math.max(1, remoteRules.length + (Object.keys(remotePayload).length ? 1 : 0)) : 0;
 
   const { knowledgeVersion, rules, snapshotPayload } = brain.getBrainSnapshotForCloud();
   const toPushRules: { id: string; docData: Record<string, any> }[] = [];
@@ -701,7 +784,7 @@ export async function syncBrainDatabaseWithFirestore(user: User): Promise<{
     try {
       await batch.commit();
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'aiBrainRules');
+      handleAndCheckQuota(err, OperationType.WRITE, 'aiBrainRules');
     }
   }
 
@@ -719,7 +802,7 @@ export async function syncBrainDatabaseWithFirestore(user: User): Promise<{
   try {
     await setDoc(doc(db, 'aiBrainSnapshots', snapshotDocId), snapDocData);
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `aiBrainSnapshots/${snapshotDocId}`);
+    handleAndCheckQuota(err, OperationType.WRITE, `aiBrainSnapshots/${snapshotDocId}`);
   }
 
   const pushedCount = toPushRules.length + 1;
@@ -734,7 +817,7 @@ export async function syncBrainDatabaseWithFirestore(user: User): Promise<{
  * Push a single modified storageKey to Firestore in chunked batches (used by debounced auto-sync).
  */
 export async function pushSingleStorageKeyToFirestore(user: User, storageKey: string): Promise<number> {
-  if (!user.emailVerified) return 0;
+  if (!user.emailVerified || isFirestoreQuotaBlocked()) return 0;
   if (storageKey === 'sovereign_ai_brain_memory') {
     const res = await syncBrainDatabaseWithFirestore(user);
     return res.pushedCount;
@@ -743,23 +826,27 @@ export async function pushSingleStorageKeyToFirestore(user: User, storageKey: st
   if (!desc) return 0;
 
   const isBootstrap = user.email === BOOTSTRAP_ADMIN_EMAIL;
-  const q = buildModuleQuery(desc.collectionName, user);
-  const existingMetaMap = new Map<string, RemoteDocMeta>();
+  let existingMetaMap = remoteMetaByModule.get(desc.collectionName);
 
-  try {
-    const snap = await getDocs(q);
-    snap.forEach(d => {
-      const data = d.data();
-      existingMetaMap.set(d.id, {
-        id: d.id,
-        ownerId: data.ownerId,
-        createdAt: data.createdAt,
-        recordUpdatedAt: data.recordUpdatedAt,
-        status: data.status,
+  if (!existingMetaMap) {
+    existingMetaMap = new Map<string, RemoteDocMeta>();
+    const q = buildModuleQuery(desc.collectionName, user);
+    try {
+      const snap = await getDocs(q);
+      snap.forEach(d => {
+        const data = d.data();
+        existingMetaMap!.set(d.id, {
+          id: d.id,
+          ownerId: data.ownerId,
+          createdAt: data.createdAt,
+          recordUpdatedAt: data.recordUpdatedAt,
+          status: data.status,
+        });
       });
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, desc.collectionName);
+      remoteMetaByModule.set(desc.collectionName, existingMetaMap);
+    } catch (err) {
+      handleAndCheckQuota(err, OperationType.LIST, desc.collectionName);
+    }
   }
 
   const localList = readLocalRecords(desc.storageKey);
@@ -801,8 +888,17 @@ export async function pushSingleStorageKeyToFirestore(user: User, storageKey: st
     }
     try {
       await batch.commit();
+      for (const item of slice) {
+        existingMetaMap.set(item.id, {
+          id: item.id,
+          ownerId: item.docData.ownerId || user.uid,
+          createdAt: item.docData.createdAt,
+          recordUpdatedAt: item.docData.recordUpdatedAt,
+          status: item.docData.status,
+        });
+      }
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, desc.collectionName);
+      handleAndCheckQuota(err, OperationType.WRITE, desc.collectionName);
     }
   }
 
@@ -810,31 +906,54 @@ export async function pushSingleStorageKeyToFirestore(user: User, storageKey: st
 }
 
 /**
- * Attaches real-time onSnapshot listeners ONLY when authenticated & verified.
- * Every listener includes an explicit error callback delegating to handleFirestoreError.
+ * Attaches real-time onSnapshot listeners ONLY when authenticated, verified, and quota is not exhausted.
+ * Every listener includes an explicit error callback delegating to handleFirestoreError and tears down cleanly on quota exhaustion.
  */
 export function subscribeToRealtimeCoreModules(
   user: User,
   onRemoteDelta: (collectionName: string, pulledCount: number) => void,
   onListenerError: (err: Error) => void
 ): () => void {
-  if (!user.emailVerified) return () => {};
+  if (!user.emailVerified || isFirestoreQuotaBlocked()) return () => {};
 
   const realtimeDescs = SYNC_MODULES.filter(m =>
     ['travelers', 'reports', 'mofaRequests', 'seizures'].includes(m.collectionName)
   );
   const unsubs: Unsubscribe[] = [];
+  let tornDown = false;
+
+  const teardownAll = () => {
+    if (tornDown) return;
+    tornDown = true;
+    unsubs.forEach(u => {
+      try {
+        u();
+      } catch {
+        // ignore unsubscribe errors
+      }
+    });
+  };
 
   for (const desc of realtimeDescs) {
     const q = buildModuleQuery(desc.collectionName, user);
     const unsub = onSnapshot(
       q,
       snapshot => {
-        if (snapshot.metadata.hasPendingWrites || snapshot.empty) return;
+        if (tornDown || snapshot.metadata.hasPendingWrites || snapshot.empty) return;
+        const metaMap = remoteMetaByModule.get(desc.collectionName) || new Map<string, RemoteDocMeta>();
         const cloudRecords: Record<string, any>[] = [];
         snapshot.forEach(d => {
-          cloudRecords.push(extractDomainRecordFromDocData(desc, d.data()));
+          const data = d.data();
+          metaMap.set(d.id, {
+            id: d.id,
+            ownerId: data.ownerId,
+            createdAt: data.createdAt,
+            recordUpdatedAt: data.recordUpdatedAt,
+            status: data.status,
+          });
+          cloudRecords.push(extractDomainRecordFromDocData(desc, data));
         });
+        remoteMetaByModule.set(desc.collectionName, metaMap);
         const localList = readLocalRecords(desc.storageKey);
         const { merged, pulledDelta } = mergeLocalAndCloudRecords(localList, cloudRecords);
         if (pulledDelta > 0) {
@@ -846,6 +965,11 @@ export function subscribeToRealtimeCoreModules(
         }
       },
       error => {
+        const isQuota = isQuotaExceededError(error);
+        if (isQuota) {
+          markFirestoreQuotaBlocked();
+          teardownAll();
+        }
         try {
           handleFirestoreError(error, OperationType.GET, desc.collectionName);
         } catch (wrapped) {
@@ -856,7 +980,5 @@ export function subscribeToRealtimeCoreModules(
     unsubs.push(unsub);
   }
 
-  return () => {
-    unsubs.forEach(u => u());
-  };
+  return teardownAll;
 }

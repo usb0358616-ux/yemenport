@@ -282,6 +282,46 @@ service cloud.firestore {
         && data.updatedAt is timestamp && data.updatedAt == request.time;
     }
 
+    function isValidAiBrainRule(data, ruleId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'instructionText', 'targetCategory', 'ruleType',
+          'isFoundational', 'enabled', 'hits', 'confidence', 'recordUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'instructionText', 'keywords', 'targetCategory', 'ruleType',
+          'isFoundational', 'enabled', 'hits', 'confidence', 'recordUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == ruleId && isValidId(data.id)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.instructionText is string && data.instructionText.size() >= 1 && data.instructionText.size() <= 1000
+        && isValidStringList(data, 'keywords', 40, 80)
+        && data.targetCategory is string && data.targetCategory.size() >= 1 && data.targetCategory.size() <= 80
+        && data.ruleType in ['routing', 'extraction', 'validation', 'translation', 'handwriting']
+        && data.isFoundational is bool
+        && data.enabled is bool
+        && data.hits is int && data.hits >= 0 && data.hits <= 1000000
+        && data.confidence is number && data.confidence >= 0 && data.confidence <= 100
+        && data.recordUpdatedAt is string && data.recordUpdatedAt.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidAiBrainSnapshot(data, snapshotId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'knowledgeVersion', 'payload', 'recordUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'knowledgeVersion', 'payload', 'recordUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == snapshotId && isValidId(data.id)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.knowledgeVersion is int && data.knowledgeVersion >= 1 && data.knowledgeVersion <= 1000000
+        && data.payload is map
+        && data.recordUpdatedAt is string && data.recordUpdatedAt.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
     // 4. Connectivity Probe Collection (read-only single-doc probe for startup check)
     match /test/{docId} {
       allow get: if isValidId(docId) && docId == 'connection';
@@ -548,6 +588,46 @@ service cloud.firestore {
       allow delete: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
     }
 
+    match /preEntryPermits/{docId} {
+      allow get: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'preEntryPermits') && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time;
+      allow update: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'preEntryPermits') && incoming().id == existing().id && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (isAdmin() || (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['primaryTitle', 'identifier', 'status', 'attachmentBatchId', 'payload', 'recordUpdatedAt', 'updatedAt'])));
+      allow delete: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    match /qrCheckpoints/{docId} {
+      allow get: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'qrCheckpoints') && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time;
+      allow update: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'qrCheckpoints') && incoming().id == existing().id && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (isAdmin() || (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['primaryTitle', 'identifier', 'status', 'attachmentBatchId', 'payload', 'recordUpdatedAt', 'updatedAt'])));
+      allow delete: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    match /sponsorControls/{docId} {
+      allow get: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'sponsorControls') && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time;
+      allow update: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'sponsorControls') && incoming().id == existing().id && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (isAdmin() || (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['primaryTitle', 'identifier', 'status', 'attachmentBatchId', 'payload', 'recordUpdatedAt', 'updatedAt'])));
+      allow delete: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    match /heldPassports/{docId} {
+      allow get: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'heldPassports') && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time;
+      allow update: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'heldPassports') && incoming().id == existing().id && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (isAdmin() || (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['primaryTitle', 'identifier', 'status', 'attachmentBatchId', 'payload', 'recordUpdatedAt', 'updatedAt'])));
+      allow delete: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    match /officerShifts/{docId} {
+      allow get: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'officerShifts') && incoming().ownerId == request.auth.uid && incoming().createdAt == request.time;
+      allow update: if isValidId(docId) && isVerified() && isValidSovereignModuleRecord(incoming(), docId, 'officerShifts') && incoming().id == existing().id && incoming().ownerId == existing().ownerId && incoming().createdAt == existing().createdAt && (isAdmin() || (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['primaryTitle', 'identifier', 'status', 'attachmentBatchId', 'payload', 'recordUpdatedAt', 'updatedAt'])));
+      allow delete: if isValidId(docId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
     // 12. Append-Only Audit Logs
     match /auditLogs/{logId} {
       allow get: if isValidId(logId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
@@ -619,6 +699,60 @@ service cloud.firestore {
           (isVerified() && get(/databases/$(database)/documents/uploadBatches/$(batchId)).data.ownerId == request.auth.uid)
         );
       }
+    }
+
+    // 14. Evolving AI Brain Database (Rules + Knowledge Snapshot)
+    match /aiBrainRules/{ruleId} {
+      allow get: if isValidId(ruleId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(ruleId)
+        && isVerified()
+        && isValidAiBrainRule(incoming(), ruleId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(ruleId)
+        && isVerified()
+        && isValidAiBrainRule(incoming(), ruleId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'instructionText', 'keywords', 'targetCategory', 'ruleType',
+              'enabled', 'hits', 'confidence', 'recordUpdatedAt', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(ruleId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+    }
+
+    match /aiBrainSnapshots/{snapshotId} {
+      allow get: if isValidId(snapshotId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isBootstrapAdmin() || (isVerified() && existing().ownerId == request.auth.uid);
+      allow create: if isValidId(snapshotId)
+        && isVerified()
+        && isValidAiBrainSnapshot(incoming(), snapshotId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(snapshotId)
+        && isVerified()
+        && isValidAiBrainSnapshot(incoming(), snapshotId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'knowledgeVersion', 'payload', 'recordUpdatedAt', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(snapshotId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
     }
   }
 }

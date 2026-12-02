@@ -52,15 +52,17 @@ export const SOVEREIGN_PORTS: SovereignPort[] = [
 ];
 
 
-// الأدوار السيادية السبعة
+// الأدوار السيادية ومستويات الحوكمة الثلاثية
 export type SovereignUserRole =
   | 'مدير عام' // Super Admin
   | 'نائب مدير عام' // Deputy Admin
-  | 'مدير إدارة' // Department Manager
-  | 'رئيس قسم' // Section Head
-  | 'محقق أول' // Senior Investigator
-  | 'محقق ميداني' // Investigator
-  | 'موظف إدخال بيانات' // Data Entry
+  | 'مسؤول محافظة' // Governorate Director (Final Sovereign Approval - Tier 3)
+  | 'مدير إدارة' // Department Manager (Tier 3)
+  | 'مسؤول فرع' // Branch Supervisor (Triage & Verification - Tier 2)
+  | 'رئيس قسم' // Section Head (Tier 2)
+  | 'محقق أول' // Senior Investigator (Tier 2)
+  | 'محقق ميداني' // Investigator (Field / Tier 2)
+  | 'موظف إدخال بيانات' // Data Entry (Tier 1)
   | 'آدمن'
   | 'مدخل بيانات'
   | 'ضابط';
@@ -68,12 +70,37 @@ export type SovereignUserRole =
 export const SOVEREIGN_ROLES: SovereignUserRole[] = [
   'مدير عام',
   'نائب مدير عام',
+  'مسؤول محافظة',
   'مدير إدارة',
+  'مسؤول فرع',
   'رئيس قسم',
   'محقق أول',
   'محقق ميداني',
   'موظف إدخال بيانات',
 ];
+
+export const SENSITIVE_GEO_ZONES: {
+  id: string;
+  name: string;
+  governorate: string;
+  severity: 'critical' | 'high';
+  note: string;
+}[] = [
+  { id: 'zone-abs', name: 'عبس', governorate: 'حجة', severity: 'critical', note: 'نطاق حدودي وعسكري مقيد يتطلب تصريحاً أمنياً خاصاً وإشعاراً فورياً لغرفة العمليات' },
+  { id: 'zone-aidnah', name: 'عيدنة', governorate: 'الحديدة', severity: 'critical', note: 'منطقة مراقبة مشددة — يُمنع مرور الأجانب أو الوفود دون موافقة محافظة وخط سير معتمد' },
+  { id: 'zone-harad', name: 'حرض', governorate: 'حجة', severity: 'critical', note: 'شريط حدودي مغلق ومقيد الحركة' },
+  { id: 'zone-midi', name: 'ميدي', governorate: 'حجة', severity: 'critical', note: 'ساحل وحدود بحرية مقيدة' },
+  { id: 'zone-buqa', name: 'البقع', governorate: 'صعدة', severity: 'high', note: 'منطقة حدودية عالية الحساسية تتطلب توثيق كل عبور بالباركود' },
+  { id: 'zone-mandab', name: 'باب المندب / ذباب', governorate: 'تعز', severity: 'high', note: 'نقطة ساحلية نشطة لمراقبة التسلل والتهريب البحري' },
+];
+
+export const CARRIER_MANIFEST_DEADLINE_HOURS = {
+  WARNING: 8,
+  CRITICAL: 6,
+};
+
+export const HOTEL_CHECKIN_DEADLINE_HOURS = 24;
+export const DEFAULT_OVERSTAY_DAILY_FINE_YER = 1500;
 
 // كتالوج خدمات المصلحة الـ 15 (Service SLA Catalog)
 export interface ServiceSlaItem {

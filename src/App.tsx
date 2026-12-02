@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useMemo, Component } from 'react';
 import { HashRouter as Router, Routes, Route, Link, useLocation, Navigate, useNavigate } from 'react-router-dom';
-import { Users, FileText, BarChart3, ShieldCheck, LogOut, Truck, Settings as SettingsIcon, Menu, X, Bell, User as UserIcon, LogIn, ChevronRight, Home, Search as SearchIcon, Globe, Calendar, Stamp, Building2, Cpu, Plus, Compass, Briefcase, FileCheck, BrainCircuit, ShieldAlert, AlertTriangle, RefreshCw, Cloud, CloudOff } from 'lucide-react';
+import { Users, FileText, BarChart3, ShieldCheck, LogOut, Truck, Settings as SettingsIcon, Menu, X, Bell, User as UserIcon, LogIn, ChevronRight, Home, Search as SearchIcon, Globe, Calendar, Stamp, Building2, Cpu, Plus, Compass, Briefcase, FileCheck, BrainCircuit, ShieldAlert, AlertTriangle, RefreshCw, Cloud, CloudOff, QrCode, Hotel, Fingerprint, BookOpen } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   DropdownMenu,
@@ -19,6 +19,11 @@ import Login from './pages/Login';
 import MofaVisasHub from './pages/MofaVisasHub';
 import MonthlyReportsHub from './pages/MonthlyReportsHub';
 import SmartBrainHub from './pages/SmartBrainHub';
+import FieldQrScannerPage from './pages/FieldQrScannerPage';
+import PreEntryOsintPage from './pages/PreEntryOsintPage';
+import SponsorHotelCardPage from './pages/SponsorHotelCardPage';
+import ForensicsShiftsPage from './pages/ForensicsShiftsPage';
+import SystemGuidePage from './pages/SystemGuidePage';
 import { SovereignModulesHub } from './components/SovereignModulesHub';
 import { CentralImportCenter } from './components/CentralImportCenter';
 import { DocumentRegistry } from './components/DocumentRegistry';
@@ -202,6 +207,11 @@ const Layout = ({ children }: { children: React.ReactNode }) => {
 
   const navItems = [
     { path: '/', label: 'المسافرين', icon: Users },
+    { path: '/pre-entry-osint', label: 'أذونات الدخول المسبق وOSINT', icon: Globe },
+    { path: '/qr-scanner', label: 'ماسح QR الميداني والمغادرة', icon: QrCode },
+    { path: '/sponsors-hotels', label: 'الضامن والفنادق والجوازات المحتجزة', icon: Hotel },
+    { path: '/forensics-shifts', label: 'كاشف 000 والصوتية والمناوبات', icon: Fingerprint },
+    { path: '/guide', label: 'الدليل التفاعلي لاستخدام المنظومة', icon: BookOpen },
     { path: '/smart-brain', label: 'الدماغ الذكي والمحادثة (AI)', icon: BrainCircuit },
     { path: '/documents', label: 'سجل الوثائق والجوازات', icon: FileCheck },
     { path: '/mofa-visas', label: 'مذكرات وتأشيرات الخارجية', icon: Building2 },
@@ -653,6 +663,11 @@ export default function App() {
           <Routes>
             <Route path="/login" element={<Login />} />
             <Route path="/" element={<PrivateRoute><Travelers /></PrivateRoute>} />
+            <Route path="/pre-entry-osint" element={<PrivateRoute><PreEntryOsintPage /></PrivateRoute>} />
+            <Route path="/qr-scanner" element={<PrivateRoute><FieldQrScannerPage /></PrivateRoute>} />
+            <Route path="/sponsors-hotels" element={<PrivateRoute><SponsorHotelCardPage /></PrivateRoute>} />
+            <Route path="/forensics-shifts" element={<PrivateRoute><ForensicsShiftsPage /></PrivateRoute>} />
+            <Route path="/guide" element={<PrivateRoute><SystemGuidePage /></PrivateRoute>} />
             <Route path="/smart-brain" element={<PrivateRoute><SmartBrainHub /></PrivateRoute>} />
             <Route path="/travelers/:id" element={<PrivateRoute><Travelers /></PrivateRoute>} />
             <Route path="/documents" element={<PrivateRoute><DocumentRegistry /></PrivateRoute>} />

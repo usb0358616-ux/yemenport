@@ -26,6 +26,8 @@ import {
 } from '@/components/SmartFormControls';
 import { VoiceDictationButton } from '@/components/VoiceDictationButton';
 import { MapsGroundingModal } from '@/components/MapsGroundingPanel';
+import { UnifiedCommonFieldsSection } from '@/components/UnifiedCommonFieldsSection';
+import { syncUnifiedCommonFields } from '@/lib/unifiedRecordFields';
 
 const MOVEMENT_DRAFT_KEY = 'movement_new_v1';
 
@@ -37,7 +39,13 @@ const emptyMovement = (): Partial<Movement> => ({
   mission: '',
   departureTime: new Date().toISOString().slice(0, 16),
   expectedReturnTime: '',
-  status: 'خروج'
+  status: 'خروج',
+  nationalId: '',
+  phone: '',
+  governorate: 'صنعاء',
+  portName: '',
+  investigatingOfficer: '',
+  notes: ''
 });
 
 const Movements = () => {
@@ -116,12 +124,16 @@ const Movements = () => {
     }
 
     const now = new Date().toISOString();
+    const normalizedForm = syncUnifiedCommonFields(form, {
+      nameKey: 'driverName',
+      docNumberKey: 'plateNumber'
+    });
     let updated: Movement[];
 
     if (editing) {
-      updated = movements.map((m) => (m.id === editing.id ? ({ ...m, ...form, updatedAt: now } as Movement) : m));
+      updated = movements.map((m) => (m.id === editing.id ? ({ ...m, ...normalizedForm, updatedAt: now } as Movement) : m));
     } else {
-      updated = [...movements, { ...form, id: generateId(), createdAt: now, updatedAt: now } as Movement];
+      updated = [...movements, { ...normalizedForm, id: generateId(), createdAt: now, updatedAt: now } as Movement];
       clearFormDraft(MOVEMENT_DRAFT_KEY);
     }
 
@@ -249,7 +261,7 @@ const Movements = () => {
       </Card>
 
       {/* Mobile Adaptive Vertical Cards */}
-      <div className="md:hidden max-h-[65dvh] overflow-y-auto adaptive-scroll-region space-y-2.5">
+      <div className="md:hidden space-y-2.5">
         {filtered.length === 0 ? (
           <div className="bg-card rounded-xl border p-8 text-center text-muted-foreground text-xs">
             لا توجد سجلات حركة مطابقة
@@ -583,6 +595,13 @@ const Movements = () => {
                 </div>
               )}
             </div>
+
+            <UnifiedCommonFieldsSection
+              values={form}
+              onChange={(patch) => setForm((prev) => ({ ...prev, ...patch }))}
+              title="البيانات الموحدة للدورية والمهمة (الضابط، المنفذ، المحافظة، الهوية، الهاتف)"
+              notesContextHint="ملاحظات مهمة الدورية أو الطقم الأمني"
+            />
           </div>
           <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex flex-col-reverse sm:flex-row gap-2 justify-end">
             <Button variant="outline" onClick={() => setOpen(false)} className="w-full sm:w-auto">

@@ -65,6 +65,8 @@ import {
 } from '@/components/SmartFormControls';
 import { VoiceDictationButton } from '@/components/VoiceDictationButton';
 import { MapsGroundingModal } from '@/components/MapsGroundingPanel';
+import { UnifiedCommonFieldsSection } from '@/components/UnifiedCommonFieldsSection';
+import { syncUnifiedCommonFields } from '@/lib/unifiedRecordFields';
 import {
   PassportSeizure,
   UndocumentedMigrant,
@@ -465,23 +467,37 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
         toast({ title: 'خطأ', description: 'أدخل صفاً واحداً على الأقل يحتوي على الاسم ورقم الجواز', variant: 'destructive' });
         return;
       }
-      const batchRecords: PassportSeizure[] = validRows.map((row, idx) => ({
-        id: generateId(),
-        recordNumber: `محضر-2026-00${seizures.length + 15 + idx}`,
-        travelerName: row.travelerName.trim(),
-        passportNumber: row.passportNumber.trim(),
-        nationality: row.nationality.trim() || 'اليمن',
-        seizurePort: seizureForm.seizurePort || 'مطار صنعاء الدولي',
-        seizureDate: today,
-        officerInCharge: seizureForm.officerInCharge || currentUser?.name || 'ضابط المناوبة بالمنفذ',
-        reason: row.reason.trim() || seizureForm.reason || 'ضبط جماعي للفحص والمباينة',
-        status: (seizureForm.status as PassportTimelineStatus) || 'جديد',
-        referredTo: seizureForm.referredTo as any,
-        referralDate: today,
-        referralNotes: 'قيد جماعي بالمنفذ',
-        createdAt: now,
-        updatedAt: now
-      }));
+      const batchRecords: PassportSeizure[] = validRows.map((row, idx) =>
+        syncUnifiedCommonFields(
+          {
+            id: generateId(),
+            recordNumber: `محضر-2026-00${seizures.length + 15 + idx}`,
+            travelerName: row.travelerName.trim(),
+            passportNumber: row.passportNumber.trim(),
+            nationality: row.nationality.trim() || 'اليمن',
+            seizurePort: seizureForm.seizurePort || 'مطار صنعاء الدولي',
+            seizureDate: today,
+            officerInCharge: seizureForm.officerInCharge || currentUser?.name || 'ضابط المناوبة بالمنفذ',
+            reason: row.reason.trim() || seizureForm.reason || 'ضبط جماعي للفحص والمباينة',
+            status: (seizureForm.status as PassportTimelineStatus) || 'جديد',
+            referredTo: seizureForm.referredTo as any,
+            referralDate: today,
+            referralNotes: 'قيد جماعي بالمنفذ',
+            nationalId: seizureForm.nationalId || '',
+            phone: seizureForm.phone || '',
+            governorate: seizureForm.governorate || '',
+            notes: seizureForm.notes || '',
+            createdAt: now,
+            updatedAt: now
+          },
+          {
+            nameKey: 'travelerName',
+            docNumberKey: 'passportNumber',
+            portKey: 'seizurePort',
+            officerKey: 'officerInCharge'
+          }
+        )
+      );
       const updated = [...batchRecords, ...seizures];
       setSeizures(updated);
       saveSeizures(updated);
@@ -498,23 +514,35 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
       toast({ title: 'خطأ', description: 'اسم المسافر ورقم الجواز مطلوبان', variant: 'destructive' });
       return;
     }
-    const newRecord: PassportSeizure = {
-      id: generateId(),
-      recordNumber: `محضر-2026-00${seizures.length + 15}`,
-      travelerName: seizureForm.travelerName || '',
-      passportNumber: seizureForm.passportNumber || '',
-      nationality: seizureForm.nationality || 'اليمن',
-      seizurePort: seizureForm.seizurePort || 'مطار صنعاء الدولي',
-      seizureDate: today,
-      officerInCharge: seizureForm.officerInCharge || currentUser?.name || localStorage.getItem('config_default_officer') || 'ضابط المناوبة بالمنفذ',
-      reason: seizureForm.reason || 'اشتباه تزوير أو مخالفة شروط العبور',
-      status: (seizureForm.status as PassportTimelineStatus) || 'جديد',
-      referredTo: seizureForm.referredTo as any,
-      referralDate: today,
-      referralNotes: 'رقم القيد الأمني: 001 / ملف التحقيق المركزي: 001',
-      createdAt: now,
-      updatedAt: now
-    };
+    const newRecord: PassportSeizure = syncUnifiedCommonFields(
+      {
+        id: generateId(),
+        recordNumber: `محضر-2026-00${seizures.length + 15}`,
+        travelerName: seizureForm.travelerName || '',
+        passportNumber: seizureForm.passportNumber || '',
+        nationality: seizureForm.nationality || 'اليمن',
+        seizurePort: seizureForm.seizurePort || 'مطار صنعاء الدولي',
+        seizureDate: today,
+        officerInCharge: seizureForm.officerInCharge || currentUser?.name || localStorage.getItem('config_default_officer') || 'ضابط المناوبة بالمنفذ',
+        reason: seizureForm.reason || 'اشتباه تزوير أو مخالفة شروط العبور',
+        status: (seizureForm.status as PassportTimelineStatus) || 'جديد',
+        referredTo: seizureForm.referredTo as any,
+        referralDate: today,
+        referralNotes: 'رقم القيد الأمني: 001 / ملف التحقيق المركزي: 001',
+        nationalId: seizureForm.nationalId || '',
+        phone: seizureForm.phone || '',
+        governorate: seizureForm.governorate || '',
+        notes: seizureForm.notes || '',
+        createdAt: now,
+        updatedAt: now
+      },
+      {
+        nameKey: 'travelerName',
+        docNumberKey: 'passportNumber',
+        portKey: 'seizurePort',
+        officerKey: 'officerInCharge'
+      }
+    );
     const updated = [newRecord, ...seizures];
     setSeizures(updated);
     saveSeizures(updated);
@@ -537,7 +565,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
       toast({ title: 'خطأ', description: 'الاسم الكامل مطلوب', variant: 'destructive' });
       return;
     }
-    const newRecord: UndocumentedMigrant = {
+    const newRecord: UndocumentedMigrant = syncUnifiedCommonFields({
       id: generateId(),
       fileNumber: `هجرة-2026-00${migrants.length + 91}`,
       fullName: migrantForm.fullName || '',
@@ -545,16 +573,23 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
       countryOfOrigin: migrantForm.countryOfOrigin || 'إثيوبيا',
       infiltrationPoint: migrantForm.infiltrationPoint || 'ساحل ذباب',
       apprehensionDate: new Date().toISOString().split('T')[0],
-      apprehensionPlace: 'القطاع الساحلي الغربي',
+      apprehensionPlace: migrantForm.infiltrationPoint || 'القطاع الساحلي الغربي',
       gender: (migrantForm.gender as any) || 'ذكر',
       approximateAge: Number(migrantForm.approximateAge) || 25,
       medicalCheckStatus: (migrantForm.medicalCheckStatus as any) || 'سليم',
       fingerprintRegistered: true,
       shelterCenter: migrantForm.shelterCenter || 'مركز إيواء عمران',
       deportationStatus: 'قيد الإيواء والتحقيق',
+      passportOrIdNumber: migrantForm.passportOrIdNumber || '',
+      nationalId: migrantForm.nationalId || '',
+      phone: migrantForm.phone || '',
+      governorate: migrantForm.governorate || '',
+      portName: migrantForm.portName || migrantForm.infiltrationPoint || '',
+      investigatingOfficer: migrantForm.investigatingOfficer || currentUser?.name || 'ضابط المناوبة',
+      notes: migrantForm.notes || '',
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
-    };
+    });
     const updated = [newRecord, ...migrants];
     setMigrants(updated);
     saveMigrants(updated);
@@ -577,28 +612,42 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
     }
     const validPassengers = permitPassengers.filter((p) => p.fullName.trim() || p.passportNumber.trim());
     const code = `تصريح-أمني-2026-00${permits.length + 46}`;
-    const newRecord: InternalMovementPermit = {
-      id: generateId(),
-      permitCode: code,
-      delegationName: permitForm.delegationName || '',
-      organizationType: (permitForm.organizationType as any) || 'منظمة أمم متحدة (UN)',
-      authorizedRoute: permitForm.authorizedRoute || 'صنعاء -> ذمار -> إب -> تعز',
-      allowedCheckpoints: ['نقطة يسلح', 'نقطة نجد الأحمر', 'نقطة مفرق ذمار'],
-      vehicleDetails: [{ plate: 'أمم متحدة 105', model: 'Toyota Prado', color: 'أبيض' }],
-      delegationHead: permitForm.delegationHead || '',
-      passportNumber: permitForm.passportNumber || 'UN-PASSPORT',
-      passengersCount: validPassengers.length > 0 ? validPassengers.length + 1 : Number(permitForm.passengersCount) || 4,
-      passengersList: validPassengers,
-      securityEscortNeeded: Boolean(permitForm.securityEscortNeeded),
-      validFrom: permitForm.validFrom || new Date().toISOString().split('T')[0],
-      validTo: permitForm.validTo || new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0],
-      accommodationPlace: 'مقر المنظمة الرسمي بالمحافظة',
-      qrVerificationCode: `PERMIT:${code}:${permitForm.delegationHead}`,
-      approvalStatus: 'معتمد رسمياً',
-      approvedBy: currentUser?.name || 'مدير عام العمليات',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    };
+    const newRecord: InternalMovementPermit = syncUnifiedCommonFields(
+      {
+        id: generateId(),
+        permitCode: code,
+        delegationName: permitForm.delegationName || '',
+        organizationType: (permitForm.organizationType as any) || 'منظمة أمم متحدة (UN)',
+        authorizedRoute: permitForm.authorizedRoute || 'صنعاء -> ذمار -> إب -> تعز',
+        allowedCheckpoints: ['نقطة يسلح', 'نقطة نجد الأحمر', 'نقطة مفرق ذمار'],
+        vehicleDetails: [{ plate: 'أمم متحدة 105', model: 'Toyota Prado', color: 'أبيض' }],
+        delegationHead: permitForm.delegationHead || '',
+        passportNumber: permitForm.passportNumber || 'UN-PASSPORT',
+        passengersCount: validPassengers.length > 0 ? validPassengers.length + 1 : Number(permitForm.passengersCount) || 4,
+        passengersList: validPassengers,
+        securityEscortNeeded: Boolean(permitForm.securityEscortNeeded),
+        validFrom: permitForm.validFrom || new Date().toISOString().split('T')[0],
+        validTo: permitForm.validTo || new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0],
+        accommodationPlace: 'مقر المنظمة الرسمي بالمحافظة',
+        qrVerificationCode: `PERMIT:${code}:${permitForm.delegationHead}`,
+        approvalStatus: 'معتمد رسمياً',
+        approvedBy: currentUser?.name || 'مدير عام العمليات',
+        nationality: permitForm.nationality || 'دولي',
+        nationalId: permitForm.nationalId || '',
+        phone: permitForm.phone || '',
+        governorate: permitForm.governorate || '',
+        portName: permitForm.portName || '',
+        investigatingOfficer: permitForm.investigatingOfficer || currentUser?.name || 'مدير عام العمليات',
+        notes: permitForm.notes || '',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      },
+      {
+        nameKey: 'delegationHead',
+        docNumberKey: 'passportNumber',
+        officerKey: 'approvedBy'
+      }
+    );
     const updated = [newRecord, ...permits];
     setPermits(updated);
     saveMovementPermits(updated);
@@ -616,26 +665,37 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
       return;
     }
     const inOut = `ص-2026-00${correspondences.length + 43}`;
-    const newRecord: OfficialCorrespondence = {
-      id: generateId(),
-      incomingOutgoingNumber: inOut,
-      letterType: (corrForm.letterType as any) || 'طلب تحري أمني',
-      gregorianDate: new Date().toISOString().split('T')[0],
-      hijriDate: '26 جمادى الأولى 1448هـ',
-      senderEntity: 'مصلحة الهجرة والجوازات والجنسية - الإدارة العامة للمنافذ والرقابة الحدودية',
-      recipientEntity: corrForm.recipientEntity || 'الأخ/ مدير فرع استخبارات الشرطة المحترم',
-      referenceText: corrForm.referenceText || 'بشأن مباينة أمنية عاجلة',
-      subject: corrForm.subject || '',
-      introClause: corrForm.introClause || 'نفيدكم علماً بأنه تم ضبط حالة اشتباه.',
-      actionRequired: corrForm.actionRequired || 'يرجى التكرم بالاطلاع والتوجيه بالتحري.',
-      closingClause: 'وتقبلوا خالص التحية والتقدير،،،',
-      signatoryTitle: corrForm.signatoryTitle || 'مدير عام المنافذ والرقابة الحدودية',
-      signatoryName: corrForm.signatoryName || currentUser?.name || localStorage.getItem('config_director_name') || 'مدير عام المنافذ والرقابة الحدودية',
-      isUrgent: true,
-      status: 'معتمد ومرسل',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    };
+    const newRecord: OfficialCorrespondence = syncUnifiedCommonFields(
+      {
+        id: generateId(),
+        incomingOutgoingNumber: inOut,
+        letterType: (corrForm.letterType as any) || 'طلب تحري أمني',
+        gregorianDate: new Date().toISOString().split('T')[0],
+        hijriDate: '26 جمادى الأولى 1448هـ',
+        senderEntity: 'مصلحة الهجرة والجوازات والجنسية - الإدارة العامة للمنافذ والرقابة الحدودية',
+        recipientEntity: corrForm.recipientEntity || 'الأخ/ مدير فرع استخبارات الشرطة المحترم',
+        referenceText: corrForm.referenceText || 'بشأن مباينة أمنية عاجلة',
+        subject: corrForm.subject || '',
+        introClause: corrForm.introClause || 'نفيدكم علماً بأنه تم ضبط حالة اشتباه.',
+        actionRequired: corrForm.actionRequired || 'يرجى التكرم بالاطلاع والتوجيه بالتحري.',
+        closingClause: 'وتقبلوا خالص التحية والتقدير،،،',
+        signatoryTitle: corrForm.signatoryTitle || 'مدير عام المنافذ والرقابة الحدودية',
+        signatoryName: corrForm.signatoryName || currentUser?.name || localStorage.getItem('config_director_name') || 'مدير عام المنافذ والرقابة الحدودية',
+        isUrgent: true,
+        status: 'معتمد ومرسل',
+        fullName: corrForm.fullName || '',
+        passportOrIdNumber: corrForm.passportOrIdNumber || '',
+        nationalId: corrForm.nationalId || '',
+        nationality: corrForm.nationality || '',
+        phone: corrForm.phone || '',
+        governorate: corrForm.governorate || '',
+        portName: corrForm.portName || '',
+        notes: corrForm.notes || '',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      },
+      { officerKey: 'signatoryName' }
+    );
     const updated = [newRecord, ...correspondences];
     setCorrespondences(updated);
     saveCorrespondence(updated);
@@ -650,24 +710,31 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
       return;
     }
     const permitNo = `تصريح-لجوء-2026-0${refugees.length + 13}`;
-    const newRecord: RefugeeRecord = {
-      id: generateId(),
-      unhcrNumber: refugeeForm.unhcrNumber || '',
-      temporaryPermitNumber: permitNo,
-      fullName: refugeeForm.fullName || '',
-      nationality: refugeeForm.nationality || 'الصومال',
-      arrivalDate: new Date().toISOString().split('T')[0],
-      familyMembersCount: Number(refugeeForm.familyMembersCount) || 1,
-      securityVettingStatus: (refugeeForm.securityVettingStatus as any) || 'مبرأ ومطابق',
-      vettingOfficer: currentUser?.name || 'ضابط شؤون اللاجئين',
-      permitStatus: (refugeeForm.permitStatus as any) || 'ساري',
-      permitExpiryDate: refugeeForm.permitExpiryDate || '2027-12-31',
-      qrVerificationCode: `REF:${refugeeForm.unhcrNumber}:${refugeeForm.fullName}`,
-      residentialAddress: refugeeForm.residentialAddress || 'صنعاء',
-      phone: refugeeForm.phone || '',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    };
+    const newRecord: RefugeeRecord = syncUnifiedCommonFields(
+      {
+        id: generateId(),
+        unhcrNumber: refugeeForm.unhcrNumber || '',
+        temporaryPermitNumber: permitNo,
+        fullName: refugeeForm.fullName || '',
+        nationality: refugeeForm.nationality || 'الصومال',
+        arrivalDate: new Date().toISOString().split('T')[0],
+        familyMembersCount: Number(refugeeForm.familyMembersCount) || 1,
+        securityVettingStatus: (refugeeForm.securityVettingStatus as any) || 'مبرأ ومطابق',
+        vettingOfficer: refugeeForm.investigatingOfficer || currentUser?.name || 'ضابط شؤون اللاجئين',
+        permitStatus: (refugeeForm.permitStatus as any) || 'ساري',
+        permitExpiryDate: refugeeForm.permitExpiryDate || '2027-12-31',
+        qrVerificationCode: `REF:${refugeeForm.unhcrNumber}:${refugeeForm.fullName}`,
+        residentialAddress: refugeeForm.residentialAddress || 'صنعاء',
+        phone: refugeeForm.phone || '',
+        nationalId: refugeeForm.nationalId || '',
+        governorate: refugeeForm.governorate || '',
+        portName: refugeeForm.portName || '',
+        notes: refugeeForm.notes || '',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      },
+      { docNumberKey: 'unhcrNumber', officerKey: 'vettingOfficer' }
+    );
     const updated = [newRecord, ...refugees];
     setRefugees(updated);
     saveRefugees(updated);
@@ -682,23 +749,31 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
       return;
     }
     const resNo = `إقامة-2026-0${foreigners.length + 342}`;
-    const newRecord: ForeignerResident = {
-      id: generateId(),
-      residenceNumber: resNo,
-      fullName: foreignerForm.fullName || '',
-      passportNumber: foreignerForm.passportNumber || '',
-      nationality: foreignerForm.nationality || 'الهند',
-      employer: foreignerForm.employer || 'جهة عمل مرخصة',
-      profession: foreignerForm.profession || 'خبير / موظف',
-      entryDate: new Date().toISOString().split('T')[0],
-      entryPort: foreignerForm.entryPort || 'مطار صنعاء الدولي',
-      residenceExpiryDate: foreignerForm.residenceExpiryDate || '2027-12-31',
-      medicalExamResult: (foreignerForm.medicalExamResult as any) || 'لائق طبياً',
-      reEntryVisaStatus: (foreignerForm.reEntryVisaStatus as any) || 'سارية',
-      securityClearanceStatus: (foreignerForm.securityClearanceStatus as any) || 'معتمد',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    };
+    const newRecord: ForeignerResident = syncUnifiedCommonFields(
+      {
+        id: generateId(),
+        residenceNumber: resNo,
+        fullName: foreignerForm.fullName || '',
+        passportNumber: foreignerForm.passportNumber || '',
+        nationality: foreignerForm.nationality || 'الهند',
+        employer: foreignerForm.employer || 'جهة عمل مرخصة',
+        profession: foreignerForm.profession || 'خبير / موظف',
+        entryDate: new Date().toISOString().split('T')[0],
+        entryPort: foreignerForm.portName || foreignerForm.entryPort || 'مطار صنعاء الدولي',
+        residenceExpiryDate: foreignerForm.residenceExpiryDate || '2027-12-31',
+        medicalExamResult: (foreignerForm.medicalExamResult as any) || 'لائق طبياً',
+        reEntryVisaStatus: (foreignerForm.reEntryVisaStatus as any) || 'سارية',
+        securityClearanceStatus: (foreignerForm.securityClearanceStatus as any) || 'معتمد',
+        nationalId: foreignerForm.nationalId || '',
+        phone: foreignerForm.phone || '',
+        governorate: foreignerForm.governorate || '',
+        investigatingOfficer: foreignerForm.investigatingOfficer || currentUser?.name || 'ضابط شؤون الأجانب',
+        notes: foreignerForm.notes || '',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      },
+      { docNumberKey: 'passportNumber', portKey: 'entryPort' }
+    );
     const updated = [newRecord, ...foreigners];
     setForeigners(updated);
     saveForeigners(updated);
@@ -716,24 +791,35 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
     const caseNo = `معاملة-2026-0${citizenshipCases.length + 106}`;
     const slaDays = Number(citizenshipForm.targetDaysSla) || 20;
     const targetDate = new Date(Date.now() + slaDays * 86400000).toISOString().split('T')[0];
-    const newRecord: CitizenshipAndLegalCase = {
-      id: generateId(),
-      caseNumber: caseNo,
-      serviceType: (citizenshipForm.serviceType as any) || 'زواج يمني من أجنبية',
-      applicantName: citizenshipForm.applicantName || '',
-      applicantIdOrPassport: citizenshipForm.applicantIdOrPassport || '',
-      applicantNationality: citizenshipForm.applicantNationality || 'اليمن',
-      spouseOrBeneficiaryName: citizenshipForm.spouseOrBeneficiaryName || '',
-      spouseNationality: citizenshipForm.spouseNationality || '',
-      submissionDate: new Date().toISOString().split('T')[0],
-      targetCompletionDate: targetDate,
-      targetDaysSla: slaDays,
-      status: (citizenshipForm.status as any) || 'جديد',
-      investigatingOfficer: citizenshipForm.investigatingOfficer || currentUser?.name || 'ضابط التحقيق',
-      notes: citizenshipForm.notes || '',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    };
+    const newRecord: CitizenshipAndLegalCase = syncUnifiedCommonFields(
+      {
+        id: generateId(),
+        caseNumber: caseNo,
+        serviceType: (citizenshipForm.serviceType as any) || 'زواج يمني من أجنبية',
+        applicantName: citizenshipForm.applicantName || '',
+        applicantIdOrPassport: citizenshipForm.applicantIdOrPassport || '',
+        applicantNationality: citizenshipForm.nationality || citizenshipForm.applicantNationality || 'اليمن',
+        spouseOrBeneficiaryName: citizenshipForm.spouseOrBeneficiaryName || '',
+        spouseNationality: citizenshipForm.spouseNationality || '',
+        submissionDate: new Date().toISOString().split('T')[0],
+        targetCompletionDate: targetDate,
+        targetDaysSla: slaDays,
+        status: (citizenshipForm.status as any) || 'جديد',
+        investigatingOfficer: citizenshipForm.investigatingOfficer || currentUser?.name || 'ضابط التحقيق',
+        nationalId: citizenshipForm.nationalId || '',
+        phone: citizenshipForm.phone || '',
+        governorate: citizenshipForm.governorate || '',
+        portName: citizenshipForm.portName || '',
+        notes: citizenshipForm.notes || '',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      },
+      {
+        nameKey: 'applicantName',
+        docNumberKey: 'applicantIdOrPassport',
+        nationalityKey: 'applicantNationality'
+      }
+    );
     const updated = [newRecord, ...citizenshipCases];
     setCitizenshipCases(updated);
     saveCitizenshipCases(updated);
@@ -749,24 +835,34 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
       return;
     }
     const licNo = `ترخيص-أمني-2026-0${companies.length + 89}`;
-    const newRecord: MonitoredCompany = {
-      id: generateId(),
-      licenseNumber: licNo,
-      companyName: companyForm.companyName || '',
-      commercialRecord: companyForm.commercialRecord || '',
-      type: (companyForm.type as any) || 'شركات ووكالات السفر والسياحة',
-      ownerName: companyForm.ownerName || '',
-      supervisorName: companyForm.supervisorName || '',
-      securityClearanceStatus: (companyForm.securityClearanceStatus as any) || 'معتمد وساري',
-      lastInspectionDate: new Date().toISOString().split('T')[0],
-      violationsCount: 0,
-      violationsLog: [],
-      governorate: companyForm.governorate || 'صنعاء',
-      address: companyForm.address || '',
-      phone: companyForm.phone || '',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    };
+    const newRecord: MonitoredCompany = syncUnifiedCommonFields(
+      {
+        id: generateId(),
+        licenseNumber: licNo,
+        companyName: companyForm.companyName || '',
+        commercialRecord: companyForm.commercialRecord || '',
+        type: (companyForm.type as any) || 'شركات ووكالات السفر والسياحة',
+        ownerName: companyForm.ownerName || '',
+        supervisorName: companyForm.supervisorName || '',
+        securityClearanceStatus: (companyForm.securityClearanceStatus as any) || 'معتمد وساري',
+        lastInspectionDate: new Date().toISOString().split('T')[0],
+        violationsCount: 0,
+        violationsLog: [],
+        governorate: companyForm.governorate || 'صنعاء',
+        address: companyForm.address || '',
+        phone: companyForm.phone || '',
+        nationalId: companyForm.nationalId || '',
+        portName: companyForm.portName || '',
+        investigatingOfficer: companyForm.investigatingOfficer || currentUser?.name || 'مفتش الرقابة',
+        notes: companyForm.notes || '',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      },
+      {
+        nameKey: 'ownerName',
+        docNumberKey: 'commercialRecord'
+      }
+    );
     const updated = [newRecord, ...companies];
     setCompanies(updated);
     saveMonitoredCompanies(updated);
@@ -1170,7 +1266,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
           </div>
 
           {/* Mobile Vertical Cards View */}
-          <div className="md:hidden space-y-2.5 max-h-[65dvh] overflow-y-auto adaptive-scroll-region pl-0.5">
+          <div className="md:hidden space-y-2.5 pl-0.5">
             {foreigners.length === 0 ? (
               <div className="text-center py-8 text-xs text-muted-foreground border rounded-xl bg-card">لا توجد إقامات مسجلة</div>
             ) : foreigners.map((f) => (
@@ -1335,7 +1431,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
               <CardTitle className="text-sm font-bold text-slate-800 flex items-center gap-2">
                 <FileText className="h-4 w-4 text-primary" /> كتالوج خدمات المصلحة الـ 15 (SLA)
               </CardTitle>
-              <div className="space-y-2 max-h-[500px] overflow-y-auto pr-1">
+              <div className="space-y-2 pr-1">
                 {SLA_SERVICES_CATALOG.map((srv) => (
                   <div key={srv.id} className="p-2.5 rounded-xl border bg-slate-50 text-xs space-y-1">
                     <div className="flex justify-between font-bold text-slate-900">
@@ -1650,7 +1746,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
           </div>
 
           {/* Mobile Vertical Cards View */}
-          <div className="md:hidden space-y-2.5 max-h-[65dvh] overflow-y-auto adaptive-scroll-region pl-0.5">
+          <div className="md:hidden space-y-2.5 pl-0.5">
             {auditLogs.length === 0 ? (
               <div className="text-center py-8 text-xs text-muted-foreground border rounded-xl bg-card">لا توجد عمليات مسجلة</div>
             ) : auditLogs.map((log) => (
@@ -1950,6 +2046,14 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
               </div>
               <Input value={seizureForm.reason} onChange={(e) => setSeizureForm({ ...seizureForm, reason: e.target.value })} placeholder="اشتباه تزوير، تعديل صور، بلاغ ضبط سابق..." />
             </div>
+
+            <UnifiedCommonFieldsSection
+              values={seizureForm}
+              onChange={(patch) => setSeizureForm((prev) => ({ ...prev, ...patch }))}
+              showPortName={false}
+              showOfficer={false}
+              notesContextHint="ملاحظات إضافية لمحضر ضبط الجواز"
+            />
           </div>
           <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setNewSeizureOpen(false)}>إلغاء</Button>
@@ -1996,6 +2100,14 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
               </div>
               <div><label className="text-muted-foreground block mb-1">مركز الإيواء:</label><Input value={migrantForm.shelterCenter} onChange={(e) => setMigrantForm({ ...migrantForm, shelterCenter: e.target.value })} /></div>
             </div>
+
+            <UnifiedCommonFieldsSection
+              values={migrantForm}
+              onChange={(patch) => setMigrantForm((prev) => ({ ...prev, ...patch }))}
+              showPassportOrId
+              passportOrIdLabel="رقم الوثيقة / البصمة (إن وجدت)"
+              notesContextHint="ملاحظات ضبط وإيواء المهاجر"
+            />
           </div>
           <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setNewMigrantOpen(false)}>إلغاء</Button>
@@ -2117,6 +2229,13 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
               onChange={setPermitPassengers}
               createEmptyRow={() => ({ fullName: '', passportNumber: '', nationality: 'اليمن', role: 'مرافق' })}
             />
+
+            <UnifiedCommonFieldsSection
+              values={permitForm}
+              onChange={(patch) => setPermitForm((prev) => ({ ...prev, ...patch }))}
+              showNationality
+              notesContextHint="ملاحظات تصريح التحرك الداخلي"
+            />
           </div>
           <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setNewPermitOpen(false)}>إلغاء</Button>
@@ -2219,6 +2338,18 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
                 )}
               </div>
             </div>
+
+            <UnifiedCommonFieldsSection
+              values={corrForm}
+              onChange={(patch) => setCorrForm((prev) => ({ ...prev, ...patch }))}
+              showFullName
+              fullNameLabel="اسم المعني بالمكاتبة (اختياري)"
+              showPassportOrId
+              passportOrIdLabel="رقم الجواز / الوثيقة المرجعية"
+              showNationality
+              showOfficer={false}
+              notesContextHint="ملاحظات المكاتبة الرسمية"
+            />
           </div>
           <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setNewCorrespondenceOpen(false)}>إلغاء</Button>
@@ -2251,7 +2382,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
             {registeredOfficers.length > 0 && (
               <div>
                 <label className="text-slate-500 block mb-1">أو اختيار سريع من قائمة الضباط المسجلين:</label>
-                <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto adaptive-scroll-region p-2 bg-slate-50 border rounded-lg">
+                <div className="flex flex-wrap gap-1.5 p-2 bg-slate-50 border rounded-lg">
                   {registeredOfficers.map((officer) => (
                     <button
                       key={officer.id}
@@ -2315,6 +2446,13 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
               <div><label className="text-muted-foreground block mb-1">عنوان السكن:</label><Input value={refugeeForm.residentialAddress} onChange={(e) => setRefugeeForm({ ...refugeeForm, residentialAddress: e.target.value })} /></div>
               <div><label className="text-muted-foreground block mb-1">رقم الهاتف:</label><Input value={refugeeForm.phone} onChange={(e) => setRefugeeForm({ ...refugeeForm, phone: e.target.value })} dir="ltr" className="font-mono" /></div>
             </div>
+
+            <UnifiedCommonFieldsSection
+              values={refugeeForm}
+              onChange={(patch) => setRefugeeForm((prev) => ({ ...prev, ...patch }))}
+              showPhone={false}
+              notesContextHint="ملاحظات تسجيل ملف اللاجئ"
+            />
           </div>
           <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setNewRefugeeOpen(false)}>إلغاء</Button>
@@ -2398,6 +2536,21 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
                 </Select>
               </div>
             </div>
+
+            <UnifiedCommonFieldsSection
+              values={{
+                ...foreignerForm,
+                portName: foreignerForm.portName ?? foreignerForm.entryPort
+              }}
+              onChange={(patch) =>
+                setForeignerForm((prev) => ({
+                  ...prev,
+                  ...patch,
+                  entryPort: patch.portName !== undefined ? patch.portName : prev.entryPort
+                }))
+              }
+              notesContextHint="ملاحظات إقامة الوافد الأجنبي"
+            />
           </div>
           <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setNewForeignerOpen(false)}>إلغاء</Button>
@@ -2487,6 +2640,24 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
               </div>
               <Input value={citizenshipForm.notes} onChange={(e) => setCitizenshipForm({ ...citizenshipForm, notes: e.target.value })} />
             </div>
+
+            <UnifiedCommonFieldsSection
+              values={{
+                ...citizenshipForm,
+                nationality: citizenshipForm.nationality ?? citizenshipForm.applicantNationality
+              }}
+              onChange={(patch) =>
+                setCitizenshipForm((prev) => ({
+                  ...prev,
+                  ...patch,
+                  applicantNationality:
+                    patch.nationality !== undefined ? patch.nationality : prev.applicantNationality
+                }))
+              }
+              showNationality
+              showNotes={false}
+              notesContextHint="ملاحظات معاملة الجنسية والزواج"
+            />
           </div>
           <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setNewCitizenshipOpen(false)}>إلغاء</Button>
@@ -2535,6 +2706,14 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
               <div><label className="text-muted-foreground block mb-1">العنوان:</label><Input value={companyForm.address} onChange={(e) => setCompanyForm({ ...companyForm, address: e.target.value })} placeholder="شارع..." /></div>
               <div><label className="text-muted-foreground block mb-1">رقم الهاتف:</label><Input value={companyForm.phone} onChange={(e) => setCompanyForm({ ...companyForm, phone: e.target.value })} dir="ltr" className="font-mono" /></div>
             </div>
+
+            <UnifiedCommonFieldsSection
+              values={companyForm}
+              onChange={(patch) => setCompanyForm((prev) => ({ ...prev, ...patch }))}
+              showGovernorate={false}
+              showPhone={false}
+              notesContextHint="ملاحظات التفتيش والترخيص للشركة"
+            />
           </div>
           <div className="p-3.5 sm:p-4 border-t bg-slate-50 flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setNewCompanyOpen(false)}>إلغاء</Button>

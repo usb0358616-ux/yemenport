@@ -1370,12 +1370,12 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-md p-2 sm:p-5" dir="rtl">
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-md p-2 sm:p-5 flex items-start justify-center" dir="rtl">
       <motion.div
         initial={{ opacity: 0, scale: 0.96, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.96, y: 20 }}
-        className="bg-white dark:bg-slate-900 w-full max-w-6xl max-h-[92dvh] rounded-2xl sm:rounded-[2.2rem] shadow-2xl overflow-y-auto overflow-x-auto adaptive-scroll-region border border-slate-200 dark:border-slate-800 block"
+        className="bg-white dark:bg-slate-900 w-full max-w-6xl my-auto rounded-2xl sm:rounded-[2.2rem] shadow-2xl overflow-x-auto border border-slate-200 dark:border-slate-800 block"
       >
         {/* 1. Header with Golden/Indigo Gradient (scrolls naturally with window) */}
         <div className="px-3.5 py-3 sm:px-6 sm:py-4 bg-gradient-to-r from-primary via-indigo-900 to-primary text-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 border-b border-white/10">
@@ -1513,7 +1513,7 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
               onStartAnalysis={handleStartComprehensiveAnalysis}
               isAnalyzing={isUploadingAndSaving || isAnalyzingActive}
               title="ملفات جديدة مضافة قبل بدء التحليل"
-              maxHeightClass="max-h-48"
+              maxHeightClass="max-h-none"
             />
           </div>
         )}

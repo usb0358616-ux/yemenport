@@ -190,7 +190,7 @@ export const ImportAnalyticsPatternsView: React.FC<ImportAnalyticsPatternsViewPr
   }
 
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto p-3.5 sm:p-6 space-y-5 bg-slate-50/40 dark:bg-slate-900/40" dir="rtl">
+    <div className="p-3.5 sm:p-6 space-y-5 bg-slate-50/40 dark:bg-slate-900/40" dir="rtl">
       {/* 1. Header Overview Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
         {/* Total Records */}
@@ -385,7 +385,7 @@ export const ImportAnalyticsPatternsView: React.FC<ImportAnalyticsPatternsViewPr
             </span>
           </div>
 
-          <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+          <div className="space-y-2.5 pr-1">
             {aggregatedData.sortedGovs.slice(0, 10).map((item, idx) => {
               const percent = Math.round((item.count / (maxGovCount || 1)) * 100);
               const sharePercent = Math.round((item.count / (aggregatedData.totalRecords || 1)) * 100);
@@ -426,7 +426,7 @@ export const ImportAnalyticsPatternsView: React.FC<ImportAnalyticsPatternsViewPr
             </span>
           </div>
 
-          <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+          <div className="space-y-2.5 pr-1">
             {aggregatedData.sortedNationalities.slice(0, 10).map((item, idx) => {
               const percent = Math.round((item.count / (maxNatCount || 1)) * 100);
               const sharePercent = Math.round((item.count / (aggregatedData.totalRecords || 1)) * 100);

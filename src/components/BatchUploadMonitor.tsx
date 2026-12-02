@@ -212,11 +212,11 @@ export const BatchUploadMonitor: React.FC<BatchUploadMonitorProps> = ({
   const selectedFile = selectedFileId ? queue.find(f => f.id === selectedFileId) : null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-md p-4" dir="rtl">
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-md p-2 sm:p-4 flex items-start justify-center" dir="rtl">
       <motion.div 
         initial={{ opacity: 0, scale: 0.95, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="bg-white dark:bg-slate-900 w-full max-w-5xl max-h-[90dvh] rounded-[2rem] shadow-2xl overflow-y-auto overflow-x-auto adaptive-scroll-region border border-slate-200 dark:border-slate-800 flex flex-col md:flex-row"
+        className="bg-white dark:bg-slate-900 w-full max-w-5xl my-auto rounded-[2rem] shadow-2xl overflow-x-auto border border-slate-200 dark:border-slate-800 flex flex-col md:flex-row"
       >
         {/* Sidebar: File List */}
         <div className="w-full md:w-80 border-l border-slate-100 dark:border-slate-800 flex flex-col bg-slate-50/50 dark:bg-slate-900/50">

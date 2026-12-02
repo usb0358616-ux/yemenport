@@ -72,6 +72,9 @@ import {
   handleEnterAdvanceFocus
 } from '@/components/SmartFormControls';
 import { VoiceDictationButton } from '@/components/VoiceDictationButton';
+import { syncUnifiedCommonFields } from '@/lib/unifiedRecordFields';
+import { inspectNationalIdPattern } from '@/lib/identityForensics';
+import { SOVEREIGN_PORTS } from '@/lib/constants';
 
 export function getTravelerDisplayName(t: Traveler): string {
   const parts = [t.firstName, t.secondName, t.thirdName, t.fourthName, t.lastName].filter(Boolean);
@@ -525,6 +528,28 @@ const Travelers = () => {
       updatedForm.fourthName,
       updatedForm.lastName
     ].filter(Boolean).join(' ');
+
+    Object.assign(
+      updatedForm,
+      syncUnifiedCommonFields(
+        {
+          ...updatedForm,
+          fullName: fullNameCheck || updatedForm.passportName || updatedForm.fullName,
+          passportOrIdNumber: updatedForm.idNumber,
+          nationality: updatedForm.country,
+          portName: updatedForm.portName || updatedForm.center,
+          notes: updatedForm.notes || updatedForm.additionalInfo
+        },
+        {
+          docNumberKey: 'idNumber',
+          nationalityKey: 'country',
+          portKey: 'center',
+          officerKey: 'investigatingOfficer',
+          notesKey: 'additionalInfo'
+        }
+      )
+    );
+
     const matchedReport = checkWatchlist(fullNameCheck, updatedForm.idNumber, true);
     const unifiedGuardHit = verifyOcrPassportAgainstWatchlist({
       fullName: fullNameCheck,
@@ -1544,6 +1569,21 @@ const Travelers = () => {
               </div>
               <div><label className="text-xs text-muted-foreground">رقم الهاتف</label><Input value={form.phone} onChange={e => f('phone', e.target.value)} className="text-right font-mono" /></div>
               <div>
+                <label className="text-xs text-muted-foreground">الرقم الوطني / الهوية (كاشف 000)</label>
+                <Input
+                  value={form.nationalId || ''}
+                  onChange={e => f('nationalId', e.target.value)}
+                  placeholder="الرقم الوطني..."
+                  dir="ltr"
+                  className={`text-left font-mono tabular-nums ${inspectNationalIdPattern(form.nationalId).isSuspicious000 ? 'border-rose-500 ring-1 ring-rose-300' : ''}`}
+                />
+                {inspectNationalIdPattern(form.nationalId).isSuspicious000 && (
+                  <p className="text-[11px] font-bold text-rose-700 mt-1">
+                    {inspectNationalIdPattern(form.nationalId).reason}
+                  </p>
+                )}
+              </div>
+              <div>
                 <label className="text-xs text-muted-foreground">مكتب / وكالة السفر والسياحة (إسم الوكالة)</label>
                 <SearchableCombobox
                   value={form.agency || ''}
@@ -1623,12 +1663,12 @@ const Travelers = () => {
                 />
               </div>
               <div>
-                <label className="text-xs text-muted-foreground block mb-1">المنفذ / المركز</label>
-                <Input
-                  value={form.center || ''}
-                  onChange={e => f('center', e.target.value)}
-                  placeholder="المركز الرئيسي - العاصمة صنعاء"
-                  className="text-right"
+                <label className="text-xs text-muted-foreground block mb-1">المنفذ / المركز السيادي</label>
+                <SearchableCombobox
+                  value={form.portName || form.center || ''}
+                  onChange={v => setForm(prev => ({ ...prev, portName: v, center: v }))}
+                  options={SOVEREIGN_PORTS.map(p => p.name)}
+                  placeholder="المركز الرئيسي / المنفذ..."
                 />
               </div>
               <div className="col-span-full md:col-span-1">

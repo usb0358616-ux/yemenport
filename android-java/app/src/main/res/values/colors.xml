@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- الهوية البصرية السيادية المطابقة لتطبيق الويب (src/index.css) -->
+    <color name="sovereign_primary">#153D7A</color>
+    <color name="sovereign_primary_dark">#0F172A</color>
+    <color name="sovereign_primary_light">#1E4D92</color>
+    <color name="sovereign_accent">#2E8EB8</color>
+    <color name="sovereign_accent_soft">#E0F2FE</color>
+
+    <color name="sovereign_gold">#F59E0B</color>
+    <color name="sovereign_gold_light">#FEF3C7</color>
+    <color name="sovereign_gold_dark">#B45309</color>
+
+    <color name="sovereign_emerald">#059669</color>
+    <color name="sovereign_emerald_light">#D1FAE5</color>
+
+    <color name="sovereign_danger">#DC2626</color>
+    <color name="sovereign_danger_light">#FEE2E2</color>
+
+    <color name="sovereign_indigo">#4F46E5</color>
+    <color name="sovereign_indigo_light">#E0E7FF</color>
+
+    <color name="sovereign_bg">#F8FAFC</color>
+    <color name="sovereign_surface">#FFFFFF</color>
+    <color name="sovereign_surface_muted">#F1F5F9</color>
+    <color name="sovereign_border">#D8E2EE</color>
+
+    <color name="sovereign_text_primary">#1E293B</color>
+    <color name="sovereign_text_secondary">#475569</color>
+    <color name="sovereign_text_muted">#64748B</color>
+    <color name="sovereign_white">#FFFFFF</color>
+    <color name="sovereign_slate_950">#020617</color>
+    <color name="sovereign_slate_800">#1E293B</color>
+</resources>

@@ -312,7 +312,7 @@ export const DocumentRegistry: React.FC<DocumentRegistryProps> = ({ initialSearc
       <Card className="rounded-2xl border-slate-200 shadow-sm overflow-hidden">
         <CardContent className="p-0">
           {/* Mobile Adaptive Vertical Cards */}
-          <div className="md:hidden max-h-[65dvh] overflow-y-auto adaptive-scroll-region divide-y divide-slate-100">
+          <div className="md:hidden divide-y divide-slate-100">
             {filteredTravelers.map((traveler) => {
               const fullName = [traveler.firstName, traveler.secondName, traveler.lastName].filter(Boolean).join(' ') || traveler.passportName || 'غير محدد';
               const { isExpired, isExpiringSoon } = getExpiryStatus(traveler.expiryDate);

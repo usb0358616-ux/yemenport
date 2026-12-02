@@ -12,6 +12,8 @@ import firebaseConfig from '../../firebase-applet-config.json';
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 export const FIREBASE_DATABASE_ID = firebaseConfig.firestoreDatabaseId;
 export const BOOTSTRAP_ADMIN_EMAIL = 'saddamm2006@gmail.com';
+export const FIRESTORE_PRICING_URL = 'https://firebase.google.com/pricing#cloud-firestore';
+export const FIRESTORE_UPGRADE_URL = `https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/firestore/databases/${FIREBASE_DATABASE_ID}/data?openUpgradeDialog=true`;
 
 export const app: FirebaseApp = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 export const db: Firestore = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -53,6 +55,17 @@ export interface FirestoreErrorInfo {
   };
 }
 
+export function isQuotaExceededError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error ?? '');
+  const lower = msg.toLowerCase();
+  return (
+    lower.includes('resource-exhausted') ||
+    lower.includes('quota limit exceeded') ||
+    lower.includes('quota exceeded') ||
+    lower.includes('free daily read units')
+  );
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
@@ -82,22 +95,25 @@ export function handleFirestoreError(
 export interface ConnectionCheckResult {
   ok: boolean;
   offline: boolean;
+  quotaExceeded?: boolean;
   error?: string;
 }
 
 export async function testConnection(): Promise<ConnectionCheckResult> {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
-    return { ok: true, offline: false };
+    return { ok: true, offline: false, quotaExceeded: false };
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     const isOffline = msg.includes('the client is offline');
+    const quotaExceeded = isQuotaExceededError(error);
     if (isOffline) {
       console.error('Please check your Firebase configuration.');
     }
     return {
       ok: false,
       offline: isOffline,
+      quotaExceeded,
       error: msg
     };
   }

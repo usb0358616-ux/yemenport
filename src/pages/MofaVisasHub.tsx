@@ -346,7 +346,7 @@ export default function MofaVisasHub() {
       {activeTab === 'memos' && (
         <Card className="border-slate-200 shadow-sm bg-white overflow-hidden">
           {/* Mobile Adaptive Vertical Cards */}
-          <div className="md:hidden max-h-[65dvh] overflow-y-auto adaptive-scroll-region divide-y divide-slate-100">
+          <div className="md:hidden divide-y divide-slate-100">
             {filteredRequests.map((req) => (
               <div key={req.id} className="p-3.5 space-y-2 text-xs">
                 <div className="flex items-start justify-between gap-2">
@@ -490,7 +490,7 @@ export default function MofaVisasHub() {
       {activeTab === 'beneficiaries' && (
         <Card className="border-slate-200 shadow-sm bg-white overflow-hidden">
           {/* Mobile Adaptive Vertical Cards */}
-          <div className="md:hidden max-h-[65dvh] overflow-y-auto adaptive-scroll-region divide-y divide-slate-100">
+          <div className="md:hidden divide-y divide-slate-100">
             {allBeneficiaries.map((b, idx) => (
               <div key={idx} className="p-3.5 space-y-2 text-xs">
                 <div className="flex items-start justify-between gap-2">
@@ -902,7 +902,7 @@ export default function MofaVisasHub() {
                   </h5>
 
                   {/* Mobile Vertical Beneficiary Cards */}
-                  <div className="md:hidden border border-slate-200 rounded-xl overflow-hidden max-h-64 overflow-y-auto adaptive-scroll-region divide-y divide-slate-100 bg-white">
+                  <div className="md:hidden border border-slate-200 rounded-xl overflow-hidden divide-y divide-slate-100 bg-white">
                     {selectedRequest.beneficiaries.map((b, idx) => (
                       <div key={idx} className="p-3 space-y-1 text-xs">
                         <div className="flex items-center justify-between gap-2">

@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <group android:checkableBehavior="single">
+        <item
+            android:id="@+id/nav_travelers"
+            android:icon="@drawable/ic_travelers"
+            android:title="@string/nav_travelers" />
+        <item
+            android:id="@+id/nav_unified_import"
+            android:icon="@drawable/ic_import"
+            android:title="@string/nav_unified_import" />
+        <item
+            android:id="@+id/nav_smart_brain"
+            android:icon="@drawable/ic_brain"
+            android:title="@string/nav_smart_brain" />
+        <item
+            android:id="@+id/nav_mofa"
+            android:icon="@drawable/ic_plane"
+            android:title="@string/nav_mofa" />
+        <item
+            android:id="@+id/nav_registry"
+            android:icon="@drawable/ic_document"
+            android:title="@string/nav_registry" />
+        <item
+            android:id="@+id/nav_modules"
+            android:icon="@drawable/ic_modules"
+            android:title="@string/nav_modules" />
+        <item
+            android:id="@+id/nav_movements"
+            android:icon="@drawable/ic_truck"
+            android:title="@string/nav_movements" />
+        <item
+            android:id="@+id/nav_reports"
+            android:icon="@drawable/ic_report"
+            android:title="@string/nav_reports" />
+        <item
+            android:id="@+id/nav_statistics"
+            android:icon="@drawable/ic_stats"
+            android:title="@string/nav_statistics" />
+        <item
+            android:id="@+id/nav_qr_scanner"
+            android:icon="@drawable/ic_qr"
+            android:title="@string/nav_qr_scanner" />
+        <item
+            android:id="@+id/nav_pre_entry_osint"
+            android:icon="@drawable/ic_plane"
+            android:title="@string/nav_pre_entry_osint" />
+        <item
+            android:id="@+id/nav_sponsors_hotels"
+            android:icon="@drawable/ic_document"
+            android:title="@string/nav_sponsors_hotels" />
+        <item
+            android:id="@+id/nav_forensics_shifts"
+            android:icon="@drawable/ic_shield"
+            android:title="@string/nav_forensics_shifts" />
+        <item
+            android:id="@+id/nav_system_guide"
+            android:icon="@drawable/ic_brain"
+            android:title="@string/nav_system_guide" />
+        <item
+            android:id="@+id/nav_settings"
+            android:icon="@drawable/ic_settings"
+            android:title="@string/nav_settings" />
+    </group>
+
+    <item android:title="الجلسة والأمان">
+        <menu>
+            <item
+                android:id="@+id/nav_logout"
+                android:icon="@drawable/ic_logout"
+                android:title="@string/nav_logout" />
+        </menu>
+    </item>
+</menu>

@@ -283,7 +283,7 @@ const Statistics = () => {
                   {visaAndAgencySummary.topNationalities.length} جنسيات
                 </Badge>
               </div>
-              <div className="space-y-2 max-h-60 overflow-y-auto adaptive-scroll-region">
+              <div className="space-y-2">
                 {visaAndAgencySummary.topNationalities.map((nat, i) => (
                   <div key={i} className="flex items-center justify-between text-xs border-b border-slate-100 pb-1.5 last:border-0">
                     <span className="font-bold text-slate-800 dark:text-slate-200">{nat.name}</span>
@@ -327,7 +327,7 @@ const Statistics = () => {
                 </div>
               </div>
               {visaAndAgencySummary.topAgencies.length > 0 && (
-                <div className="space-y-1.5 pt-1 max-h-36 overflow-y-auto adaptive-scroll-region">
+                <div className="space-y-1.5 pt-1">
                   {visaAndAgencySummary.topAgencies.map((ag, i) => (
                     <div key={i} className="flex items-center justify-between text-xs border-b border-slate-100 pb-1 last:border-0">
                       <span className="font-semibold truncate">{ag.name}</span>

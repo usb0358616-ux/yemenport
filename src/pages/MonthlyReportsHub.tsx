@@ -553,7 +553,7 @@ export const MonthlyReportsHub = () => {
                   <span>وكالات ومكاتب السفر الأكثر إصداراً</span>
                 </CardTitle>
               </CardHeader>
-              <CardContent className="p-3 max-h-60 overflow-y-auto adaptive-scroll-region space-y-2 text-xs">
+              <CardContent className="p-3 space-y-2 text-xs">
                 {visaAnalytics.topAgencies.length === 0 ? (
                   <p className="text-center text-muted-foreground py-4">لا توجد وكالات مرتبطة في هذه الفترة</p>
                 ) : (
@@ -576,7 +576,7 @@ export const MonthlyReportsHub = () => {
               <CardHeader className="p-3.5 pb-2 border-b bg-slate-50/70">
                 <CardTitle className="text-xs font-black">أنواع التأشيرات وأغراض السفر</CardTitle>
               </CardHeader>
-              <CardContent className="p-3 max-h-60 overflow-y-auto adaptive-scroll-region space-y-2 text-xs">
+              <CardContent className="p-3 space-y-2 text-xs">
                 {visaAnalytics.topTypes.length === 0 ? (
                   <p className="text-center text-muted-foreground py-4">لا توجد تأشيرات مسجلة</p>
                 ) : (
@@ -595,7 +595,7 @@ export const MonthlyReportsHub = () => {
               <CardHeader className="p-3.5 pb-2 border-b bg-slate-50/70">
                 <CardTitle className="text-xs font-black">أسباب الإرتجاع المرصودة</CardTitle>
               </CardHeader>
-              <CardContent className="p-3 max-h-60 overflow-y-auto adaptive-scroll-region space-y-2 text-xs">
+              <CardContent className="p-3 space-y-2 text-xs">
                 {visaAnalytics.topReturnReasons.length === 0 ? (
                   <p className="text-center text-muted-foreground py-4">لا توجد معاملات مرتجعة في هذه الفترة</p>
                 ) : (
@@ -619,7 +619,7 @@ export const MonthlyReportsHub = () => {
               <Globe className="h-4 w-4 text-blue-600" />
               <span>2. إحصائية الجنسيات ({nationalityBreakdown.length} جنسية)</span>
             </h3>
-            <div className="border rounded-xl overflow-auto max-h-72 adaptive-scroll-region">
+            <div className="border rounded-xl overflow-x-auto">
               <table className="w-full text-xs text-right">
                 <thead className="bg-slate-100 font-bold text-slate-700 border-b">
                   <tr>
@@ -657,7 +657,7 @@ export const MonthlyReportsHub = () => {
               <Briefcase className="h-4 w-4 text-teal-600" />
               <span>3. العمال الأجانب والوافدين ({monthData.foreigners.length} مقيم)</span>
             </h3>
-            <div className="border rounded-xl overflow-auto max-h-72 adaptive-scroll-region">
+            <div className="border rounded-xl overflow-x-auto">
               <table className="w-full text-xs text-right">
                 <thead className="bg-slate-100 font-bold text-slate-700 border-b">
                   <tr>
@@ -696,7 +696,7 @@ export const MonthlyReportsHub = () => {
             <Plane className="h-4 w-4 text-indigo-600" />
             <span>4. المنظمات الدولية والرحلات ومانيفست الركاب ({monthData.mofa.length} معاملة • {orgsAndFlights.totalBeneficiaries} مستفيد)</span>
           </h3>
-          <div className="md:hidden print:hidden space-y-2 max-h-72 overflow-y-auto adaptive-scroll-region">
+          <div className="md:hidden print:hidden space-y-2">
             {monthData.mofa.length === 0 ? (
               <div className="text-center py-5 text-xs text-muted-foreground border rounded-xl">لا توجد مذكرات منظمات أو رحلات في هذه الفترة</div>
             ) : (
@@ -717,7 +717,7 @@ export const MonthlyReportsHub = () => {
               ))
             )}
           </div>
-          <div className="hidden md:block print:block border rounded-xl overflow-auto max-h-72 print:max-h-none adaptive-scroll-region">
+          <div className="hidden md:block print:block border rounded-xl overflow-x-auto">
             <table className="w-full text-xs text-right">
               <thead className="bg-slate-100 font-bold text-slate-700 border-b">
                 <tr>
@@ -764,7 +764,7 @@ export const MonthlyReportsHub = () => {
                 5. طلبات الجنسية وطلبات الزواج (زواج: {citizenshipAndMarriage.marriageRequests.length} • جنسية: {citizenshipAndMarriage.nationalityAndPassportRequests.length})
               </span>
             </h3>
-            <div className="border rounded-xl overflow-auto max-h-72 adaptive-scroll-region divide-y bg-white dark:bg-slate-900">
+            <div className="border rounded-xl overflow-hidden divide-y bg-white dark:bg-slate-900">
               {monthData.citizenship.length === 0 ? (
                 <div className="p-6 text-center text-xs text-muted-foreground">لا توجد معاملات جنسية أو زواج في هذه الفترة</div>
               ) : (
@@ -795,7 +795,7 @@ export const MonthlyReportsHub = () => {
                 6. طلبات التأشيرات والخطابات الصادرة والواردة وملخصاتها (صادر: {correspondenceBreakdown.outgoing.length} • وارد: {correspondenceBreakdown.incoming.length})
               </span>
             </h3>
-            <div className="border rounded-xl overflow-auto max-h-72 adaptive-scroll-region divide-y bg-white dark:bg-slate-900">
+            <div className="border rounded-xl overflow-hidden divide-y bg-white dark:bg-slate-900">
               {monthData.correspondence.length === 0 ? (
                 <div className="p-6 text-center text-xs text-muted-foreground">لا توجد خطابات صادرة أو واردة في هذه الفترة</div>
               ) : (
@@ -829,7 +829,7 @@ export const MonthlyReportsHub = () => {
               <ShieldAlert className="h-4 w-4 text-rose-600" />
               <span>7. الجوازات المضبوطة والمحتجزة ({monthData.seizures.length} محضر)</span>
             </h3>
-            <div className="border rounded-xl overflow-auto max-h-72 adaptive-scroll-region">
+            <div className="border rounded-xl overflow-x-auto">
               <table className="w-full text-xs text-right">
                 <thead className="bg-slate-100 font-bold text-slate-700 border-b">
                   <tr>
@@ -867,7 +867,7 @@ export const MonthlyReportsHub = () => {
               <ShieldCheck className="h-4 w-4 text-red-700" />
               <span>8. المباينة الأمنية على الجوازات ({vettingRecords.length} حالة مرصودة)</span>
             </h3>
-            <div className="border rounded-xl overflow-auto max-h-72 adaptive-scroll-region">
+            <div className="border rounded-xl overflow-x-auto">
               <table className="w-full text-xs text-right">
                 <thead className="bg-slate-100 font-bold text-slate-700 border-b">
                   <tr>
@@ -913,7 +913,7 @@ export const MonthlyReportsHub = () => {
               <PackageCheck className="h-4 w-4 text-emerald-600" />
               <span>9. الجوازات التي تم تسليمها ({deliveredPassports.totalCount} جواز)</span>
             </h3>
-            <div className="border rounded-xl overflow-auto max-h-72 adaptive-scroll-region">
+            <div className="border rounded-xl overflow-x-auto">
               <table className="w-full text-xs text-right">
                 <thead className="bg-slate-100 font-bold text-slate-700 border-b">
                   <tr>
@@ -948,7 +948,7 @@ export const MonthlyReportsHub = () => {
               <MapPin className="h-4 w-4 text-purple-600" />
               <span>10. تصاريح التنقل والأماكن ({monthData.permits.length} تصريح)</span>
             </h3>
-            <div className="border rounded-xl overflow-auto max-h-72 adaptive-scroll-region divide-y bg-white dark:bg-slate-900">
+            <div className="border rounded-xl overflow-hidden divide-y bg-white dark:bg-slate-900">
               {monthData.permits.length === 0 ? (
                 <div className="p-6 text-center text-xs text-muted-foreground">لا توجد تصاريح تنقل مسجلة في هذه الفترة</div>
               ) : (

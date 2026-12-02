@@ -1,4 +1,5 @@
 import { getReports, normalizeArabic } from './storage';
+import { inspectNationalIdPattern, phoneticTokenOverlapScore } from './identityForensics';
 
 export interface SecurityThreatItem {
   id: string;
@@ -89,16 +90,36 @@ function evaluateRecordThreat(
   const normNameLower = normName.toLowerCase();
   const passportNo = String(record.idNumber || record.passportNumber || '').trim();
   const normPassport = passportNo.replace(/[\s\-_]/g, '').toUpperCase();
+  const nationalId = String(record.nationalId || record.localSponsorNationalId || '').trim();
 
-  // أ) مطابقة مع بلاغات الضبط وقوائم التعميم
+  // أ0) فحص الهوية الوطنية المزورة / الوهمية (000...)
+  const idToInspect = nationalId || (String(record.idType || '').includes('شخص') ? passportNo : '');
+  if (idToInspect) {
+    const natCheck = inspectNationalIdPattern(idToInspect);
+    if (!natCheck.isValid) {
+      pushThreat({
+        id: `threat-nat000-${index}`,
+        type: 'forgery_suspect',
+        severity: natCheck.severity === 'critical' ? 'critical' : 'high',
+        title: natCheck.isSuspicious000 ? 'كشف رقم هوية وطنية وهمي يبدأ بـ (000)' : 'رقم هوية وطنية غير منطقي',
+        description: `${natCheck.reason} — الاسم المرتبط: "${rawFullName || 'غير محدد'}".`,
+        field: 'الرقم الوطني',
+        value: idToInspect
+      });
+    }
+  }
+
+  // أ) مطابقة مع بلاغات الضبط وقوائم التعميم (مطابقة نصية + صوتية ثنائية اللغة)
   if (normNameLower.length >= 6 && indexedReports.length > 0) {
-    const matchedReport = indexedReports.find(r => r.normTextLower.includes(normNameLower));
+    const matchedReport = indexedReports.find(
+      r => r.normTextLower.includes(normNameLower) || phoneticTokenOverlapScore(rawFullName, r.title) >= 85
+    );
     if (matchedReport) {
       pushThreat({
         id: `threat-wanted-${index}`,
         type: 'wanted_person',
         severity: 'critical',
-        title: 'تطابق مع قائمة المطلوبين أمنياً / بلاغ ضبط',
+        title: 'تطابق (نصي/صوتي) مع قائمة المطلوبين أمنياً / بلاغ ضبط',
         description: `المسافر "${rawFullName}" مطابق للبلاغ الأمني المسجل: "${matchedReport.title}".`,
         field: 'الاسم الكامل',
         value: rawFullName,
@@ -143,14 +164,14 @@ function evaluateRecordThreat(
       seenPassportToName.set(normPassport, rawFullName);
     }
 
-    // د) فحص بنية رقم الجواز (تكرار مشبوه لأرقام متطابقة مثل 000000 أو 111111)
-    if (/^(.)\1{5,}$/.test(normPassport)) {
+    // د) فحص بنية رقم الجواز (تكرار مشبوه لأرقام متطابقة مثل 000000 أو 111111 أو بداية 000)
+    if (/^(.)\1{5,}$/.test(normPassport) || /^0{3,}/.test(normPassport)) {
       pushThreat({
         id: `threat-malformed-pass-${index}`,
         type: 'forgery_suspect',
-        severity: 'medium',
-        title: 'بنية رقم جواز سفر غير منطقية أو وهمية',
-        description: `رقم الجواز "${normPassport}" يحتوي على أرقام متكررة بصورة وهمية.`,
+        severity: /^0{3,}/.test(normPassport) ? 'critical' : 'medium',
+        title: /^0{3,}/.test(normPassport) ? 'رقم وثيقة يبدأ بـ (000) مشبوه' : 'بنية رقم جواز سفر غير منطقية أو وهمية',
+        description: `رقم الوثيقة "${normPassport}" يبدأ بـ 000 أو يحتوي على أرقام متكررة بصورة وهمية.`,
         field: 'رقم الجواز',
         value: normPassport
       });

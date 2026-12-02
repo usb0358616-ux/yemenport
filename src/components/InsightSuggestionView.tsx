@@ -1316,7 +1316,7 @@ export const InsightSuggestionView: React.FC<InsightSuggestionViewProps> = ({
 
             {/* Mobile Adaptive Vertical Cards */}
             <div className="md:hidden border border-slate-200 dark:border-slate-700 rounded-2xl overflow-hidden bg-white dark:bg-slate-800 shadow-xs">
-              <div className="max-h-64 overflow-y-auto adaptive-scroll-region divide-y divide-slate-100 dark:divide-slate-700/60">
+              <div className="divide-y divide-slate-100 dark:divide-slate-700/60">
                 {records.slice(0, 8).map((rec, idx) => {
                   const recName = rec.fullName || [rec.firstName, rec.secondName, rec.thirdName, rec.lastName].filter(Boolean).join(' ') || `سجل ${idx + 1}`;
                   const recId = rec.idNumber || rec.passportNumber || '-';

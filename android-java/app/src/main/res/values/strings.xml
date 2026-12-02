@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">نظام الرقابة الحدودية السيادي</string>
+    <string name="republic_title">الجمهورية اليمنية — وزارة الداخلية</string>
+    <string name="department_title">الإدارة العامة للرقابة والمنافذ الحدودية</string>
+    <string name="offline_badge">يعمل أوفلاين 100% — قاعدة بيانات SQLite WAL قابلة للتوسع</string>
+
+    <!-- تسجيل الدخول -->
+    <string name="login_title">بوابة الدخول السيادية الموحدة</string>
+    <string name="login_subtitle">أدخل بيانات الاعتماد الخاصة بك للوصول إلى منظومة المنافذ</string>
+    <string name="username_hint">اسم المستخدم</string>
+    <string name="password_hint">كلمة المرور</string>
+    <string name="login_button">تسجيل الدخول</string>
+    <string name="quick_login_title">دخول سريع للتجربة (كلمة المرور الافتراضية: 123456)</string>
+
+    <!-- القائمة الجانبية والتبويبات -->
+    <string name="nav_travelers">سجل المسافرين وحركة المنافذ</string>
+    <string name="nav_unified_import">الاستيراد الموحد الذكي</string>
+    <string name="nav_smart_brain">الدماغ الذكي والمحادثة</string>
+    <string name="nav_mofa">مذكرات الخارجية والرحلات والشحن</string>
+    <string name="nav_registry">سجل الوثائق والجوازات</string>
+    <string name="nav_modules">الوحدات السيادية الـ 14</string>
+    <string name="nav_movements">حركة الأطقم والدوريات</string>
+    <string name="nav_reports">بلاغات الضبط والتحريات</string>
+    <string name="nav_statistics">الإحصائيات والتقارير الشهرية</string>
+    <string name="nav_settings">الإعدادات والنسخ الاحتياطي</string>
+    <string name="nav_qr_scanner">ماسح QR الميداني والمغادرة</string>
+    <string name="nav_pre_entry_osint">إذن الدخول المسبق وOSINT</string>
+    <string name="nav_sponsors_hotels">الضامن والفنادق 24س وQR</string>
+    <string name="nav_forensics_shifts">فحص 000 والمطابقة والمناوبات</string>
+    <string name="nav_system_guide">الدليل التفاعلي والشرح العام</string>
+    <string name="nav_logout">تسجيل الخروج</string>
+
+    <!-- أزرار عامة -->
+    <string name="action_search">بحث بالاسم أو رقم الجواز...</string>
+    <string name="action_add">إضافة سجل</string>
+    <string name="action_scan_ocr">مسح ضوئي OCR</string>
+    <string name="action_save">حفظ</string>
+    <string name="action_cancel">إلغاء</string>
+    <string name="action_export">تصدير</string>
+    <string name="action_delete">حذف</string>
+    <string name="no_records">لا توجد سجلات مطابقة حالياً</string>
+</resources>

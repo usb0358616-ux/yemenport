@@ -69,6 +69,8 @@ import {
 } from '@/components/SmartFormControls';
 import { VoiceDictationButton } from '@/components/VoiceDictationButton';
 import { MapsGroundingModal } from '@/components/MapsGroundingPanel';
+import { UnifiedCommonFieldsSection } from '@/components/UnifiedCommonFieldsSection';
+import { syncUnifiedCommonFields } from '@/lib/unifiedRecordFields';
 
 import { hasPermission } from '@/lib/rbac';
 
@@ -85,6 +87,17 @@ const emptyReportForm = (): Partial<Report> => ({
   title: '',
   description: '',
   actionsTaken: '',
+  suspectFullName: '',
+  suspectPassportNumber: '',
+  fullName: '',
+  passportOrIdNumber: '',
+  nationalId: '',
+  nationality: 'اليمن',
+  phone: '',
+  governorate: 'صنعاء',
+  portName: '',
+  investigatingOfficer: '',
+  notes: '',
   attachments: [],
   linkedTravelerIds: []
 });
@@ -227,11 +240,22 @@ const Reports = () => {
       return;
     }
     const now = new Date().toISOString();
+    const normalizedForm = syncUnifiedCommonFields(
+      {
+        ...form,
+        suspectFullName: form.suspectFullName || form.fullName,
+        suspectPassportNumber: form.suspectPassportNumber || form.passportOrIdNumber
+      },
+      {
+        nameKey: 'suspectFullName',
+        docNumberKey: 'suspectPassportNumber'
+      }
+    );
     let updated: Report[];
     if (editing) {
-      updated = reports.map((r) => (r.id === editing.id ? ({ ...r, ...form, updatedAt: now } as Report) : r));
+      updated = reports.map((r) => (r.id === editing.id ? ({ ...r, ...normalizedForm, updatedAt: now } as Report) : r));
     } else {
-      updated = [{ ...form, id: generateId(), createdAt: now, updatedAt: now } as Report, ...reports];
+      updated = [{ ...normalizedForm, id: generateId(), createdAt: now, updatedAt: now } as Report, ...reports];
       clearFormDraft(REPORT_DRAFT_KEY);
     }
     saveReports(updated);
@@ -444,7 +468,7 @@ const Reports = () => {
           </div>
 
           {/* Mobile Adaptive Vertical Cards */}
-          <div className="md:hidden max-h-[65dvh] overflow-y-auto adaptive-scroll-region space-y-2.5">
+          <div className="md:hidden space-y-2.5">
             {filtered.length === 0 ? (
               <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-slate-400 text-xs">
                 لا توجد بلاغات مسجلة حالياً
@@ -1017,6 +1041,29 @@ const Reports = () => {
                 </SelectContent>
               </Select>
             </div>
+
+            <UnifiedCommonFieldsSection
+              values={{
+                ...form,
+                fullName: form.fullName ?? form.suspectFullName,
+                passportOrIdNumber: form.passportOrIdNumber ?? form.suspectPassportNumber
+              }}
+              onChange={(patch) =>
+                setForm((prev) => ({
+                  ...prev,
+                  ...patch,
+                  suspectFullName: patch.fullName !== undefined ? patch.fullName : prev.suspectFullName,
+                  suspectPassportNumber:
+                    patch.passportOrIdNumber !== undefined ? patch.passportOrIdNumber : prev.suspectPassportNumber
+                }))
+              }
+              showFullName
+              fullNameLabel="اسم المشتبه به / المعني بالبلاغ"
+              showPassportOrId
+              passportOrIdLabel="رقم الجواز / الوثيقة المرتبطة"
+              showNationality
+              notesContextHint="ملاحظات البلاغ الأمني الموحدة"
+            />
 
             <StructuredAttachmentsField
               attachments={form.attachments || []}

@@ -348,7 +348,7 @@ export const MofaDocumentProcessorModal: React.FC<MofaDocumentProcessorModalProp
                 <span className="text-xs text-slate-500">انقر للتحليل الفوري بنقرة واحدة</span>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-[340px] overflow-y-auto p-1">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 p-1">
                 {PRELOADED_SAMPLES.map((sample, idx) => (
                   <Card
                     key={idx}

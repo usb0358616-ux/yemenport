@@ -33,8 +33,7 @@
     font-family: var(--font-sans);
     direction: rtl;
     -webkit-tap-highlight-color: transparent;
-    overflow-x: hidden;
-    overscroll-behavior-y: contain;
+    overflow-x: clip;
   }
 
   /* Universal Custom Scrollbar for smooth horizontal & vertical scrolling */
@@ -59,15 +58,13 @@
   .print-only { display: none; }
 
   .adaptive-scroll-region {
-    overscroll-behavior: contain;
-    scrollbar-gutter: stable;
     -webkit-overflow-scrolling: touch;
   }
 
   .adaptive-table-container {
-    max-height: 62dvh;
-    overflow: auto;
-    overscroll-behavior: contain;
+    width: 100%;
+    overflow-x: auto;
+    overflow-y: visible;
     -webkit-overflow-scrolling: touch;
   }
   

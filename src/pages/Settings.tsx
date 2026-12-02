@@ -67,8 +67,9 @@ import {
   formatBytesArabic,
   SovereignStorageStats
 } from '@/lib/sovereignStorageBackend';
-import { HardDrive, Cloud, CloudOff, UploadCloud } from 'lucide-react';
+import { HardDrive, Cloud, CloudOff, UploadCloud, ExternalLink } from 'lucide-react';
 import { useFirebaseSync } from '@/components/FirebaseProvider';
+import { FIRESTORE_PRICING_URL, FIRESTORE_UPGRADE_URL } from '@/lib/firebase';
 
 type SettingsTab = 'general' | 'officers' | 'users' | 'audit' | 'security';
 
@@ -152,6 +153,7 @@ const Settings = () => {
     lastSyncAt,
     lastSyncStats,
     lastError,
+    quotaExceeded,
     autoSync,
     uploadBatches,
     projectId,
@@ -1059,7 +1061,7 @@ const Settings = () => {
             </CardHeader>
 
             <CardContent className="p-0">
-              <div className="adaptive-table-container max-h-[60vh]">
+              <div className="adaptive-table-container">
                 <Table>
                   <TableHeader className="bg-slate-100 border-b">
                     <TableRow>
@@ -1314,8 +1316,31 @@ const Settings = () => {
               )}
 
               {lastError && (
-                <div className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-800 font-medium break-all">
-                  <strong>ملاحظة المزامنة:</strong> {lastError}
+                <div className="p-3.5 rounded-xl border border-amber-300 bg-amber-50 text-xs text-amber-950 space-y-2">
+                  <div className="font-medium break-words leading-relaxed">
+                    <strong>ملاحظة المزامنة:</strong> {lastError}
+                  </div>
+                  {(quotaExceeded || lastError.includes('Quota') || lastError.includes('حصة القراءة')) && (
+                    <div className="flex flex-wrap items-center gap-3 pt-1">
+                      <a
+                        href={FIRESTORE_UPGRADE_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold transition-colors"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        ترقية قاعدة البيانات في Firebase Console
+                      </a>
+                      <a
+                        href={FIRESTORE_PRICING_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-400 bg-white hover:bg-amber-100 text-amber-900 font-bold transition-colors"
+                      >
+                        تفاصيل حدود خطة Spark المجانية
+                      </a>
+                    </div>
+                  )}
                 </div>
               )}
 

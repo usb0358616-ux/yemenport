@@ -27,7 +27,12 @@ const BULK_KEYS = new Set<string>([
   'sovereign_ai_brain_memory',
   'sovereign_live_watchlist_alerts',
   'sovereign_upload_batches',
-  'sovereign_firebase_sync_meta'
+  'sovereign_firebase_sync_meta',
+  'pre_entry_permits',
+  'qr_checkpoint_events',
+  'sponsor_stay_controls',
+  'held_passport_settlements',
+  'officer_shift_roster'
 ]);
 
 export const SOVEREIGN_KV_CHANGED_EVENT = 'sovereign:kv_changed';
@@ -361,7 +366,12 @@ const KEY_LABELS: Record<string, string> = {
   sovereign_correspondence: 'المكاتبات والبرقيات الرسمية',
   sovereign_audit_logs: 'سجلات التدقيق والرقابة',
   sovereign_ai_brain_memory: 'ذاكرة القارئ الذكي',
-  sovereign_live_watchlist_alerts: 'تنبيهات التطابق الأمني OCR'
+  sovereign_live_watchlist_alerts: 'تنبيهات التطابق الأمني OCR',
+  pre_entry_permits: 'أذونات الدخول المسبق وفحص OSINT',
+  qr_checkpoint_events: 'سجلات تتبع باركود QR الميداني',
+  sponsor_stay_controls: 'بطاقات الهوية QR والضمان والفنادق 24س',
+  held_passport_settlements: 'تسوية الجوازات المحتجزة (+400)',
+  officer_shift_roster: 'مناوبات ضباط المنافذ 24 ساعة'
 };
 
 export function formatBytesArabic(bytes: number): string {

@@ -686,7 +686,7 @@ export function DocumentProcessorModal({
                   <span className="text-[11px] text-slate-500">انقر للتحليل الفوري بنقرة واحدة</span>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-[300px] overflow-y-auto p-1">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 p-1">
                   {ATTACHED_IMAGE_SAMPLES.map((sample, idx) => (
                     <div
                       key={idx}
@@ -926,7 +926,7 @@ export function DocumentProcessorModal({
               </div>
 
               {/* Records List / Table */}
-              <div className="border rounded-xl overflow-hidden bg-card divide-y max-h-[40dvh] overflow-y-auto adaptive-scroll-region">
+              <div className="border rounded-xl overflow-hidden bg-card divide-y">
                 {filteredRecords.length === 0 ? (
                   <div className="p-8 text-center text-sm text-muted-foreground">
                     لا توجد سجلات تطابق البحث أو الفلتر المحدد.

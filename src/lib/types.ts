@@ -1,6 +1,22 @@
 import { SovereignUserRole } from './constants';
 
-export interface Traveler {
+/**
+ * الحقول العامة الموحدة المتكررة في كافة وحدات ونوافذ المنظومة (الويب والأندرويد)
+ * مع الاحتفاظ بالحقول التخصصية لكل وحدة وتزامنها ثنائياً تلقائياً.
+ */
+export interface UnifiedCommonRecordFields {
+  fullName?: string;
+  passportOrIdNumber?: string;
+  nationalId?: string;
+  nationality?: string;
+  phone?: string;
+  governorate?: string;
+  portName?: string;
+  investigatingOfficer?: string;
+  notes?: string;
+}
+
+export interface Traveler extends UnifiedCommonRecordFields {
   id: string;
   firstName: string;
   secondName: string;
@@ -135,7 +151,7 @@ export type PassportTimelineStatus =
   | 'جاهز للتسليم'
   | 'تم التسليم';
 
-export interface PassportSeizure {
+export interface PassportSeizure extends UnifiedCommonRecordFields {
   id: string;
   recordNumber: string; // محضر-2026-0001
   travelerName: string;
@@ -162,7 +178,7 @@ export interface PassportSeizure {
 }
 
 // الوحدة 3: المهاجرون غير الشرعيين
-export interface UndocumentedMigrant {
+export interface UndocumentedMigrant extends UnifiedCommonRecordFields {
   id: string;
   fileNumber: string; // هجرة-2026-0001
   fullName: string;
@@ -188,7 +204,7 @@ export interface UndocumentedMigrant {
 }
 
 // الوحدة 5: اللاجئون وتصاريح اللجوء المؤقتة
-export interface RefugeeRecord {
+export interface RefugeeRecord extends UnifiedCommonRecordFields {
   id: string;
   unhcrNumber: string; // رقم ملف المفوضية السامية
   temporaryPermitNumber: string; // تصريح-2026-0001
@@ -210,7 +226,7 @@ export interface RefugeeRecord {
 }
 
 // الوحدة 6: الوافدون الأجانب
-export interface ForeignerResident {
+export interface ForeignerResident extends UnifiedCommonRecordFields {
   id: string;
   residenceNumber: string; // إقامة-2026-0001
   fullName: string;
@@ -231,7 +247,7 @@ export interface ForeignerResident {
 }
 
 // الوحدة 7: تصاريح التنقل والتحرك الداخلي
-export interface InternalMovementPermit {
+export interface InternalMovementPermit extends UnifiedCommonRecordFields {
   id: string;
   permitCode: string; // تصريح-أمني-2026-0001
   delegationName: string; // اسم الوفد أو المنظمة أو البعثة
@@ -256,7 +272,7 @@ export interface InternalMovementPermit {
 }
 
 // الوحدة 9 & 10: معاملات الجنسية والزواج ووثائق السفر
-export interface CitizenshipAndLegalCase {
+export interface CitizenshipAndLegalCase extends UnifiedCommonRecordFields {
   id: string;
   caseNumber: string; // معاملة-2026-0001
   serviceType:
@@ -285,7 +301,7 @@ export interface CitizenshipAndLegalCase {
 }
 
 // الوحدة 11: الرقابة على الشركات والوكالات الخمس
-export interface MonitoredCompany {
+export interface MonitoredCompany extends UnifiedCommonRecordFields {
   id: string;
   licenseNumber: string; // ترخيص-2026-0001
   companyName: string;
@@ -310,7 +326,7 @@ export interface MonitoredCompany {
 }
 
 // الوحدة 12: المكاتبات والبرقيات الرسمية المؤتمتة
-export interface OfficialCorrespondence {
+export interface OfficialCorrespondence extends UnifiedCommonRecordFields {
   id: string;
   incomingOutgoingNumber: string; // ص-2026-001 أو و-2026-001
   letterType:
@@ -361,7 +377,12 @@ export interface AuditLogEntity {
     | 'تسجيل دخول'
     | 'محاولة دخول فاشلة'
     | 'إدارة صلاحيات'
-    | 'تنبيه أمني OCR';
+    | 'تنبيه أمني OCR'
+    | 'مسح QR ميداني'
+    | 'اعتماد فرع'
+    | 'اعتماد محافظة'
+    | 'تسوية جواز محتجز'
+    | 'توثيق مناوبة';
   targetModule:
     | 'المسافرين'
     | 'المضبوطات والجوازات'
@@ -375,7 +396,11 @@ export interface AuditLogEntity {
     | 'المكاتبات والبرقيات'
     | 'وحدة المطور والتهيئة'
     | 'الأمان والصلاحيات'
-    | 'المصادقة';
+    | 'المصادقة'
+    | 'الماسح الميداني وتتبع QR'
+    | 'إذن الدخول وOSINT'
+    | 'الضامن والفنادق والضمان'
+    | 'مناوبات المنافذ';
   targetRecordId?: string;
   details: string;
   ipAddress: string;
@@ -409,7 +434,7 @@ export interface DeveloperSystemSettings {
   };
 }
 
-export interface Report {
+export interface Report extends UnifiedCommonRecordFields {
   id: string;
   autoNumber?: string;
   reportDate?: string;
@@ -421,6 +446,8 @@ export interface Report {
   description: string;
   type: string;
   status: 'جديد' | 'قيد التحقيق' | 'معتمد' | 'مرفوض';
+  suspectFullName?: string;
+  suspectPassportNumber?: string;
   attachments?: string[];
   linkedTravelerIds?: string[];
   transportDetails?: {
@@ -437,7 +464,7 @@ export interface Report {
   updatedAt: string;
 }
 
-export interface Movement {
+export interface Movement extends UnifiedCommonRecordFields {
   id: string;
   type: 'طقم' | 'دراجة نارية' | 'أخرى';
   plateNumber: string;
@@ -465,7 +492,7 @@ export interface User {
 }
 
 // وحدة مذكرات وزارة الخارجية وتأشيرات المنظمات والرحلات الدولية
-export interface MofaBeneficiary {
+export interface MofaBeneficiary extends UnifiedCommonRecordFields {
   id: string;
   fullName: string;
   fullNameEn?: string;
@@ -541,7 +568,7 @@ export interface MofaCargoItem {
   remark?: string; // Comment / Remark
 }
 
-export interface MofaVisaRequest {
+export interface MofaVisaRequest extends UnifiedCommonRecordFields {
   id: string;
   memoNumber: string; // e.g. و-2301 / 26-10-2026 أو 40/50/13
   memoDate: string;
@@ -617,4 +644,138 @@ export interface PortOfficer {
   isCurrentDutyOfficer?: boolean; // هل هو الضابط المناوب الحالي
   createdAt: string;
   updatedAt?: string;
+}
+
+// 17. بوابة إذن الدخول المسبق وفحص المصادر المفتوحة (OSINT) وسلسلة الاعتماد الثلاثية
+export type GovernanceApprovalStage =
+  | 'بانتظار_تشييك_الفرع'
+  | 'بانتظار_اعتماد_المحافظة'
+  | 'معاد_للتعديل'
+  | 'معتمد_نهائياً'
+  | 'مرفوض';
+
+export interface PreEntryPermitAndOsint extends UnifiedCommonRecordFields {
+  id: string;
+  permitNumber: string; // إذن-مسبق-2026-0001
+  travelerName: string;
+  travelerNameEn?: string;
+  passportNumber: string;
+  nationalId?: string;
+  nationality: string;
+  profession?: string;
+  destinationGovernorate: string;
+  entryPort: string;
+  carrierName?: string; // الناقل الجوي / البري / البحري
+  flightOrTripNumber?: string;
+  expectedArrivalAt: string; // ISO datetime
+  manifestReceivedAt?: string; // ISO datetime when digital manifest was submitted
+  visitPurpose: string;
+  localSponsorName: string;
+  localSponsorPhone: string;
+  osintFindingsSummary: string;
+  osintSourcesChecked: string[];
+  osintRiskScore: number; // 0-100 إرشادي فقط (لا قرار آلي)
+  osintAdvisoryFlags: string[];
+  policeIntelRefNumber?: string; // مرجع فرع استخبارات الشرطة
+  approvalStage: GovernanceApprovalStage;
+  enteredBy: string;
+  enteredAt: string;
+  branchCheckedBy?: string;
+  branchCheckedAt?: string;
+  branchRecommendation?: string;
+  governorateApprovedBy?: string;
+  governorateApprovedAt?: string;
+  decisionReason?: string;
+  qrVerificationCode?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// 18. سجل تتبع باركود QR الميداني (زمان – مكان) وإغلاق المغادرة
+export interface QrCheckpointEvent extends UnifiedCommonRecordFields {
+  id: string;
+  qrCode: string;
+  subjectType: 'تصريح_تنقل' | 'بطاقة_هوية_QR' | 'تصريح_لاجئ' | 'إذن_دخول_مسبق' | 'غير_معروف';
+  subjectName: string;
+  passportOrDocNumber: string;
+  eventType: 'دخول_منفذ' | 'مرور_نقطة' | 'تسكين' | 'تنبيه_منطقة_حساسة' | 'مغادرة_إغلاق';
+  checkpointName: string;
+  governorate: string;
+  sensitiveZoneAlert?: string;
+  officerName: string;
+  officerRole: string;
+  timestamp: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// 19. الضامن المحلي، إخطار الفنادق 24 ساعة، وبطاقة الهوية الرقمية + الضمان المالي المسترد
+export interface SponsorAndStayControl extends UnifiedCommonRecordFields {
+  id: string;
+  travelerName: string;
+  passportNumber: string;
+  nationality: string;
+  entryPort: string;
+  entryTimestamp: string;
+  localSponsorName: string;
+  localSponsorNationalId: string;
+  localSponsorPhone: string;
+  localSponsorAddress: string;
+  hotelOrLandlordName: string;
+  hotelPhone?: string;
+  hotelNotifiedAt?: string;
+  qrCardSerial: string; // e.g. QRC-2026-0001
+  qrCardCode: string; // YEM-IDQR-...
+  depositAmountYer: number;
+  depositReceiptNumber: string;
+  depositStatus: 'محجوز_تأمين' | 'مسترد_عند_المغادرة' | 'مصادر_مخالفة';
+  departureClosedAt?: string;
+  sensitiveZoneAlert?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// 20. سجل تسوية الجوازات المحتجزة المنسية (+400 جواز) واستبدالها ببطاقة QR وضمان
+export interface HeldPassportSettlement extends UnifiedCommonRecordFields {
+  id: string;
+  archiveNumber: string;
+  holderName: string;
+  passportNumber: string;
+  nationality: string;
+  heldAtPort: string;
+  heldSinceDate: string;
+  reasonHeld: string;
+  settlementStatus:
+    | 'محتجز_قديم'
+    | 'محول_لبطاقة_QR_وضمان'
+    | 'محال_لاستخبارات_الشرطة'
+    | 'مسلم_لصاحبه'
+    | 'منتهي_ومطلوب_ترحيل';
+  qrCardSerial?: string;
+  depositAmountYer?: number;
+  policeIntelRef?: string;
+  handledBy?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// 21. جدول مناوبات ضباط المنافذ على مدار 24 ساعة
+export interface OfficerShiftRoster extends UnifiedCommonRecordFields {
+  id: string;
+  portId: string;
+  portName: string;
+  shiftDate: string;
+  shiftSlot: 'صباحية (08:00-16:00)' | 'مسائية (16:00-00:00)' | 'ليلية (00:00-08:00)';
+  primaryOfficerName: string;
+  primaryOfficerRank: string;
+  backupOfficerName?: string;
+  openAlertsCount: number;
+  handoverNotes: string;
+  handoverConfirmedAt?: string;
+  status: 'مجدولة' | 'نشطة_الآن' | 'مكتملة_التسليم';
+  createdAt: string;
+  updatedAt: string;
 }

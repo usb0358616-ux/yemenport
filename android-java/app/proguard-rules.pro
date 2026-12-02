@@ -1,0 +1,5 @@
+-keep class ye.gov.moi.borders.data.entity.** { *; }
+-keep class ye.gov.moi.borders.engine.** { *; }
+-dontwarn org.apache.poi.**
+-dontwarn org.apache.xmlbeans.**
+-dontwarn com.tom_roush.pdfbox.**

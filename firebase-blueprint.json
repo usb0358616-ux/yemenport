@@ -344,6 +344,26 @@
       "schema": { "$ref": "#/entities/SovereignModuleRecord" },
       "description": "Synchronized port officer roster."
     },
+    "/preEntryPermits/{permitId}": {
+      "schema": { "$ref": "#/entities/SovereignModuleRecord" },
+      "description": "Synchronized Pre-Entry Permits, OSINT findings, and 3-tier governance approvals."
+    },
+    "/qrCheckpoints/{eventId}": {
+      "schema": { "$ref": "#/entities/SovereignModuleRecord" },
+      "description": "Synchronized field QR scanner time-space events and departure closures."
+    },
+    "/sponsorControls/{controlId}": {
+      "schema": { "$ref": "#/entities/SovereignModuleRecord" },
+      "description": "Synchronized local sponsors, 24h hotel alerts, and QR ID cards with deposits."
+    },
+    "/heldPassports/{settlementId}": {
+      "schema": { "$ref": "#/entities/SovereignModuleRecord" },
+      "description": "Synchronized +400 forgotten held passports resolution ledger."
+    },
+    "/officerShifts/{shiftId}": {
+      "schema": { "$ref": "#/entities/SovereignModuleRecord" },
+      "description": "Synchronized 24-hour officer shift rosters and handovers."
+    },
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLogRecord" },
       "description": "Append-only security audit logs."

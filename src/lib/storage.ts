@@ -14,9 +14,20 @@ import {
   AuditLogEntity,
   DeveloperSystemSettings,
   MofaVisaRequest,
-  PortOfficer
+  PortOfficer,
+  PreEntryPermitAndOsint,
+  QrCheckpointEvent,
+  SponsorAndStayControl,
+  HeldPassportSettlement,
+  OfficerShiftRoster
 } from './types';
-import { SOVEREIGN_PORTS, SovereignPort, SovereignUserRole } from './constants';
+import {
+  SOVEREIGN_PORTS,
+  SovereignPort,
+  SovereignUserRole,
+  DEFAULT_OVERSTAY_DAILY_FINE_YER
+} from './constants';
+import { detectSensitiveZoneRisk, inspectNationalIdPattern } from './identityForensics';
 import { kvGet, kvSet, kvRemove } from './sovereignStorageBackend';
 import { cleanArabicText, normalizeArabic } from './arabicTextUtils';
 import { isStrictValidPersonRecord } from './nameSanitizer';
@@ -2221,4 +2232,706 @@ export const sanitizeSystemHeadquartersAndOfficers = () => {
 if (typeof window !== 'undefined') {
   sanitizeSystemHeadquartersAndOfficers();
 }
+
+// ============================================================================
+// 18. أذونات الدخول المسبق وفحص المصادر المفتوحة (OSINT) وسلسلة الاعتماد الثلاثية
+// ============================================================================
+
+const PRE_ENTRY_SEED_FLAG = 'sovereign_seeded_pre_entry_v1';
+
+export const getPreEntryPermits = (): PreEntryPermitAndOsint[] => {
+  const data = kvGet('pre_entry_permits');
+  let list: PreEntryPermitAndOsint[] = [];
+  if (data) {
+    try {
+      list = JSON.parse(data);
+    } catch {
+      list = [];
+    }
+  }
+  if (!kvGet(PRE_ENTRY_SEED_FLAG) && list.length === 0) {
+    const now = new Date();
+    const in5h = new Date(now.getTime() + 5 * 3_600_000).toISOString();
+    const in7h = new Date(now.getTime() + 7.2 * 3_600_000).toISOString();
+    const in18h = new Date(now.getTime() + 18 * 3_600_000).toISOString();
+    const nowIso = now.toISOString();
+    list = [
+      {
+        id: 'pre-001',
+        permitNumber: 'PEP-2026-0001',
+        travelerName: 'كارلوس فيرنانديز غوميز',
+        travelerNameEn: 'Carlos Fernandez Gomez',
+        passportNumber: 'ESP991240',
+        nationality: 'إسبانيا',
+        profession: 'منسق لوجستي طبي',
+        destinationGovernorate: 'صنعاء',
+        entryPort: 'مطار صنعاء الدولي',
+        carrierName: 'UNHAS Humanitarian Flight',
+        flightOrTripNumber: 'UNO132H',
+        expectedArrivalAt: in5h,
+        visitPurpose: 'مهمة إغاثية ميدانية - أطباء بلا حدود',
+        localSponsorName: 'مكتب أطباء بلا حدود الإسبانية - صنعاء',
+        localSponsorPhone: '771122334',
+        osintFindingsSummary: 'فحص المصادر المفتوحة: سجل مهني طبي موثق في بعثات الإغاثة، دون مؤشرات ارتباط عدائي؛ يتطلب تشييك استخبارات الشرطة لمرور خط السير قرب مناطق التماس.',
+        osintSourcesChecked: ['سجلات المنظمات الدولية', 'الصحافة المفتوحة', 'منفيست الرحلة المسبق'],
+        osintRiskScore: 34,
+        osintAdvisoryFlags: ['تحذير: المنفيست لم يُرفع وتبقى أقل من 6 ساعات للوصول'],
+        policeIntelRefNumber: 'PI-2026-8841',
+        approvalStage: 'بانتظار_اعتماد_المحافظة',
+        enteredBy: 'موظف إدخال الجوازات',
+        enteredAt: nowIso,
+        branchCheckedBy: 'مسؤول الفرع للتشييك والتحري',
+        branchCheckedAt: nowIso,
+        branchRecommendation: 'البيانات مطابقة مع مذكرة الخارجية؛ نرفعها لاعتماد المحافظة النهائي قبل الهبوط.',
+        qrVerificationCode: 'YEM-PEP-2026-0001',
+        createdAt: nowIso,
+        updatedAt: nowIso
+      },
+      {
+        id: 'pre-002',
+        permitNumber: 'PEP-2026-0002',
+        travelerName: 'محمد علي صالح الحيدري',
+        travelerNameEn: 'Mohamed Ali Saleh Al-Haidari',
+        passportNumber: '08441209',
+        nationalId: '0004519823',
+        nationality: 'اليمن',
+        profession: 'تاجر مستلزمات اتصالات',
+        destinationGovernorate: 'الحديدة',
+        entryPort: 'منفذ شحن البري',
+        carrierName: 'شركة النقل البري الدولي',
+        flightOrTripNumber: 'BUS-SHN-402',
+        expectedArrivalAt: in7h,
+        visitPurpose: 'استيراد أجهزة بث ومعدات تقنية (اتجاه عبس / عيدنة)',
+        localSponsorName: 'مؤسسة الشرق للتوريدات',
+        localSponsorPhone: '774556677',
+        osintFindingsSummary: 'تنبيه استباقي (إرشادي): رُصد رقم وطني يبدأ بـ 000، مع تطابق صوتي مع مسافر أجنبي الاسم مقيد سابقاً ونية توجه نحو نطاق حساس (عيدنة). يتطلب مراجعة فرع التحري واستخبارات الشرطة.',
+        osintSourcesChecked: ['سجلات المنافذ المحلية', 'نظام التهجئة الصوتي', 'فرع استخبارات الشرطة'],
+        osintRiskScore: 78,
+        osintAdvisoryFlags: [
+          'اشتباه تزوير رقم وطني يبدأ بـ 000',
+          'منطقة جغرافية حساسة: عيدنة',
+          'مهلة المنفيست < 8 ساعات'
+        ],
+        approvalStage: 'بانتظار_تشييك_الفرع',
+        enteredBy: 'موظف إدخال الجوازات',
+        enteredAt: nowIso,
+        qrVerificationCode: 'YEM-PEP-2026-0002',
+        createdAt: nowIso,
+        updatedAt: nowIso
+      },
+      {
+        id: 'pre-003',
+        permitNumber: 'PEP-2026-0003',
+        travelerName: 'إيلينا كوزنيتسوفا',
+        travelerNameEn: 'Elena Kuznetsova',
+        passportNumber: '75890122',
+        nationality: 'روسيا',
+        profession: 'مهندسة طاقة شمسية',
+        destinationGovernorate: 'صنعاء',
+        entryPort: 'مطار صنعاء الدولي',
+        carrierName: 'الخطوط الجوية اليمنية',
+        flightOrTripNumber: 'IY612',
+        expectedArrivalAt: in18h,
+        manifestReceivedAt: nowIso,
+        visitPurpose: 'مشروع تركيب محطة طاقة لمستشفى حكومي',
+        localSponsorName: 'وزارة الصحة العامة والسكان',
+        localSponsorPhone: '01254890',
+        osintFindingsSummary: 'مصادر مفتوحة نظيفة؛ المنفيست مرفوع قبل 18 ساعة ومعتمد من الضامن الحكومي.',
+        osintSourcesChecked: ['سجلات الجهات المستضيفة', 'قائمة المنفيست المبكر'],
+        osintRiskScore: 12,
+        osintAdvisoryFlags: [],
+        policeIntelRefNumber: 'PI-2026-8802',
+        approvalStage: 'معتمد_نهائياً',
+        enteredBy: 'موظف إدخال الجوازات',
+        enteredAt: nowIso,
+        branchCheckedBy: 'مسؤول الفرع للتشييك والتحري',
+        branchCheckedAt: nowIso,
+        branchRecommendation: 'مستوفٍ لجميع المتطلبات والضامن المحلي معتمد.',
+        governorateApprovedBy: 'مسؤول المحافظة للاعتماد النهائي',
+        governorateApprovedAt: nowIso,
+        decisionReason: 'اعتماد الدخول بعد استيفاء التحري الرباعي وسلامة المنفيست.',
+        qrVerificationCode: 'YEM-PEP-2026-0003',
+        createdAt: nowIso,
+        updatedAt: nowIso
+      }
+    ];
+    savePreEntryPermits(list);
+    kvSet(PRE_ENTRY_SEED_FLAG, '1');
+  }
+  return list;
+};
+
+export const savePreEntryPermits = (list: PreEntryPermitAndOsint[]) => {
+  kvSet('pre_entry_permits', JSON.stringify(list));
+};
+
+export const submitPreEntryBranchCheck = (
+  permitId: string,
+  params: {
+    reviewerName: string;
+    recommendation: string;
+    policeIntelRefNumber?: string;
+    nextStage: 'بانتظار_اعتماد_المحافظة' | 'معاد_للتعديل';
+  }
+): PreEntryPermitAndOsint[] => {
+  const now = new Date().toISOString();
+  const updated = getPreEntryPermits().map(item =>
+    item.id === permitId
+      ? {
+          ...item,
+          branchCheckedBy: params.reviewerName,
+          branchCheckedAt: now,
+          branchRecommendation: params.recommendation,
+          policeIntelRefNumber: params.policeIntelRefNumber || item.policeIntelRefNumber,
+          approvalStage: params.nextStage,
+          updatedAt: now
+        }
+      : item
+  );
+  savePreEntryPermits(updated);
+  addAuditLog(
+    'اعتماد فرع',
+    'إذن الدخول وOSINT',
+    `تشييك المرحلة الثانية (الفرع) للإذن ${permitId}: ${params.nextStage} — مرجع الاستخبارات: ${params.policeIntelRefNumber || 'غير مضاف'}`,
+    permitId
+  );
+  return updated;
+};
+
+export const submitPreEntryGovernorateDecision = (
+  permitId: string,
+  params: {
+    approverName: string;
+    decision: 'معتمد_نهائياً' | 'مرفوض' | 'معاد_للتعديل';
+    decisionReason: string;
+  }
+): PreEntryPermitAndOsint[] => {
+  const now = new Date().toISOString();
+  const updated = getPreEntryPermits().map(item =>
+    item.id === permitId
+      ? {
+          ...item,
+          governorateApprovedBy: params.approverName,
+          governorateApprovedAt: now,
+          decisionReason: params.decisionReason,
+          approvalStage: params.decision,
+          updatedAt: now
+        }
+      : item
+  );
+  savePreEntryPermits(updated);
+  addAuditLog(
+    'اعتماد محافظة',
+    'إذن الدخول وOSINT',
+    `قرار المحافظة (المرحلة الثالثة) للإذن ${permitId}: ${params.decision} (${params.decisionReason})`,
+    permitId
+  );
+  return updated;
+};
+
+// ============================================================================
+// 19. نقاط تتبع QR الميدانية وإغلاق باركود المغادرة
+// ============================================================================
+
+const QR_SEED_FLAG = 'sovereign_seeded_qr_events_v1';
+
+export const getQrCheckpointEvents = (): QrCheckpointEvent[] => {
+  const data = kvGet('qr_checkpoint_events');
+  let list: QrCheckpointEvent[] = [];
+  if (data) {
+    try {
+      list = JSON.parse(data);
+    } catch {
+      list = [];
+    }
+  }
+  if (!kvGet(QR_SEED_FLAG) && list.length === 0) {
+    const nowIso = new Date().toISOString();
+    list = [
+      {
+        id: 'qr-evt-001',
+        qrCode: 'YEM-IDQR-2026-0001',
+        subjectType: 'بطاقة_هوية_QR',
+        subjectName: 'تيسير عبدالرحمن محمود',
+        passportOrDocNumber: 'A8841209',
+        eventType: 'دخول_منفذ',
+        checkpointName: 'مطار صنعاء الدولي - بوابة الصالة 1',
+        governorate: 'صنعاء',
+        officerName: 'نقيب / ضابط منفذ ومباينة',
+        officerRole: 'محقق أول',
+        timestamp: nowIso,
+        notes: 'تفعيل بطاقة الهوية الرقمية وتوثيق الضمان المالي المسترد بدلاً من حجز الجواز',
+        createdAt: nowIso,
+        updatedAt: nowIso
+      },
+      {
+        id: 'qr-evt-002',
+        qrCode: 'YEM-PEP-2026-0002',
+        subjectType: 'إذن_دخول_مسبق',
+        subjectName: 'محمد علي صالح الحيدري',
+        passportOrDocNumber: '08441209',
+        eventType: 'تنبيه_منطقة_حساسة',
+        checkpointName: 'نقطة مدخل عيدنة الأمنية',
+        governorate: 'الحديدة',
+        sensitiveZoneAlert: 'نطاق مقيد: عيدنة (يتطلب موافقة المحافظة)',
+        officerName: 'مسؤول الفرع للتشييك والتحري',
+        officerRole: 'مسؤول فرع',
+        timestamp: nowIso,
+        notes: 'رصد خط سير متجه نحو عيدنة بدون اعتماد محافظة نهائي — تم التحفظ للمباينة',
+        createdAt: nowIso,
+        updatedAt: nowIso
+      }
+    ];
+    saveQrCheckpointEvents(list);
+    kvSet(QR_SEED_FLAG, '1');
+  }
+  return list;
+};
+
+export const saveQrCheckpointEvents = (events: QrCheckpointEvent[]) => {
+  kvSet('qr_checkpoint_events', JSON.stringify(events));
+};
+
+export const recordQrCheckpointScan = (payload: {
+  qrCode: string;
+  subjectType: QrCheckpointEvent['subjectType'];
+  subjectName: string;
+  passportOrDocNumber: string;
+  eventType: QrCheckpointEvent['eventType'];
+  checkpointName: string;
+  governorate: string;
+  notes?: string;
+}): { events: QrCheckpointEvent[]; zoneAlert: string | null; depositRefunded: boolean } => {
+  const user = getCurrentUser();
+  const nowIso = new Date().toISOString();
+  const zoneCheck = detectSensitiveZoneRisk(`${payload.checkpointName} ${payload.governorate} ${payload.notes || ''}`);
+  const zoneAlert = zoneCheck.isSensitive
+    ? `إنذار منطقة حساسة: ${zoneCheck.matchedZones.map(z => z.name).join('، ')} — ${zoneCheck.matchedZones[0].note}`
+    : null;
+
+  const effectiveEventType: QrCheckpointEvent['eventType'] =
+    zoneAlert && payload.eventType !== 'مغادرة_إغلاق' ? 'تنبيه_منطقة_حساسة' : payload.eventType;
+
+  const newEvent: QrCheckpointEvent = {
+    id: `qr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    qrCode: payload.qrCode.trim(),
+    subjectType: payload.subjectType,
+    subjectName: payload.subjectName,
+    passportOrDocNumber: payload.passportOrDocNumber,
+    eventType: effectiveEventType,
+    checkpointName: payload.checkpointName,
+    governorate: payload.governorate,
+    sensitiveZoneAlert: zoneAlert || undefined,
+    officerName: user?.name || getDefaultOfficerName(),
+    officerRole: user?.role || 'ضابط',
+    timestamp: nowIso,
+    notes: payload.notes,
+    createdAt: nowIso,
+    updatedAt: nowIso
+  };
+
+  const events = [newEvent, ...getQrCheckpointEvents()];
+  saveQrCheckpointEvents(events);
+
+  let depositRefunded = false;
+  if (payload.eventType === 'مغادرة_إغلاق') {
+    const controls = getSponsorStayControls();
+    const updatedControls = controls.map(c => {
+      if (
+        c.qrCardCode === payload.qrCode.trim() ||
+        c.qrCardSerial === payload.qrCode.trim() ||
+        c.passportNumber === payload.passportOrDocNumber
+      ) {
+        depositRefunded = true;
+        return {
+          ...c,
+          depositStatus: 'مسترد_عند_المغادرة' as const,
+          departureClosedAt: nowIso,
+          updatedAt: nowIso
+        };
+      }
+      return c;
+    });
+    if (depositRefunded) {
+      saveSponsorStayControls(updatedControls);
+    }
+  }
+
+  addAuditLog(
+    'مسح QR ميداني',
+    'الماسح الميداني وتتبع QR',
+    `تسجيل مسح (${effectiveEventType}) للباركود ${payload.qrCode} (${payload.subjectName}) في نقطة ${payload.checkpointName}${zoneAlert ? ' [' + zoneAlert + ']' : ''}${depositRefunded ? ' + إغلاق المغادرة واسترداد الضمان' : ''}`,
+    newEvent.id
+  );
+
+  return { events, zoneAlert, depositRefunded };
+};
+
+// ============================================================================
+// 20. الضامن المحلي وإخطار الفنادق 24 ساعة وبطاقة الهوية QR بديل حجز الجواز
+// ============================================================================
+
+const SPONSOR_SEED_FLAG = 'sovereign_seeded_sponsor_controls_v1';
+
+export const getSponsorStayControls = (): SponsorAndStayControl[] => {
+  const data = kvGet('sponsor_stay_controls');
+  let list: SponsorAndStayControl[] = [];
+  if (data) {
+    try {
+      list = JSON.parse(data);
+    } catch {
+      list = [];
+    }
+  }
+  if (!kvGet(SPONSOR_SEED_FLAG) && list.length === 0) {
+    const now = new Date();
+    const hrsAgo30 = new Date(now.getTime() - 30 * 3_600_000).toISOString();
+    const hrsAgo6 = new Date(now.getTime() - 6 * 3_600_000).toISOString();
+    const nowIso = now.toISOString();
+    list = [
+      {
+        id: 'sp-001',
+        travelerName: 'تيسير عبدالرحمن محمود',
+        passportNumber: 'A8841209',
+        nationality: 'الأردن',
+        entryPort: 'مطار صنعاء الدولي',
+        entryTimestamp: hrsAgo6,
+        localSponsorName: 'مستشفى الثورة العام - صنعاء',
+        localSponsorNationalId: '1049281722',
+        localSponsorPhone: '777112233',
+        localSponsorAddress: 'صنعاء - التحرير',
+        hotelOrLandlordName: 'فندق تاج سبأ',
+        hotelPhone: '01274810',
+        hotelNotifiedAt: nowIso,
+        qrCardSerial: 'QRC-2026-0001',
+        qrCardCode: 'YEM-IDQR-2026-0001',
+        depositAmountYer: 50000,
+        depositReceiptNumber: 'DEP-2026-9910',
+        depositStatus: 'محجوز_تأمين',
+        notes: 'تطبيق بديل حجز الجواز: الجواز بحوزة الضيف والبطاقة الرقمية مفعلة مع ضمان مسترد',
+        createdAt: hrsAgo6,
+        updatedAt: nowIso
+      },
+      {
+        id: 'sp-002',
+        travelerName: 'سالم مبارك المهندس',
+        passportNumber: 'OM7712904',
+        nationality: 'عمان',
+        entryPort: 'منفذ شحن البري',
+        entryTimestamp: hrsAgo30,
+        localSponsorName: 'شركة الرواد للإنشاءات',
+        localSponsorNationalId: '000918273',
+        localSponsorPhone: '771889900',
+        localSponsorAddress: 'الحديدة - شارع الميناء (عيدنة)',
+        hotelOrLandlordName: 'شقق الواحة المفروشة',
+        hotelPhone: '03219800',
+        qrCardSerial: 'QRC-2026-0002',
+        qrCardCode: 'YEM-IDQR-2026-0002',
+        depositAmountYer: 75000,
+        depositReceiptNumber: 'DEP-2026-9915',
+        depositStatus: 'محجوز_تأمين',
+        sensitiveZoneAlert: 'تجاوز مهلة 24 ساعة لإخطار الفندق + هوية ضامن تبدأ بـ 000 + موقع قريب من عيدنة',
+        notes: 'تتطلب متابعة فورية من وحدة الرقابة على الفنادق',
+        createdAt: hrsAgo30,
+        updatedAt: hrsAgo30
+      }
+    ];
+    saveSponsorStayControls(list);
+    kvSet(SPONSOR_SEED_FLAG, '1');
+  }
+  return list;
+};
+
+export const saveSponsorStayControls = (list: SponsorAndStayControl[]) => {
+  kvSet('sponsor_stay_controls', JSON.stringify(list));
+};
+
+export const confirmHotel24hNotification = (controlId: string): SponsorAndStayControl[] => {
+  const nowIso = new Date().toISOString();
+  const updated = getSponsorStayControls().map(item =>
+    item.id === controlId ? { ...item, hotelNotifiedAt: nowIso, updatedAt: nowIso } : item
+  );
+  saveSponsorStayControls(updated);
+  addAuditLog('تعديل', 'الضامن والفنادق والضمان', `تأكيد إخطار السكن/الفندق للسجل ${controlId} خلال الرقابة الميدانية`, controlId);
+  return updated;
+};
+
+// ============================================================================
+// 21. ملف تسوية الجوازات المحتجزة المنسية (+400 جواز) بدلاً من الحجز التقليدي
+// ============================================================================
+
+const HELD_PASSPORTS_SEED_FLAG = 'sovereign_seeded_held_passports_v1';
+
+export const getHeldPassportSettlements = (): HeldPassportSettlement[] => {
+  const data = kvGet('held_passport_settlements');
+  let list: HeldPassportSettlement[] = [];
+  if (data) {
+    try {
+      list = JSON.parse(data);
+    } catch {
+      list = [];
+    }
+  }
+  if (!kvGet(HELD_PASSPORTS_SEED_FLAG) && list.length === 0) {
+    const nowIso = new Date().toISOString();
+    list = [
+      {
+        id: 'hp-001',
+        archiveNumber: 'HLD-2022-0142',
+        holderName: 'عبدالله سعيد القحطاني',
+        passportNumber: 'KSA9012441',
+        nationality: 'السعودية',
+        heldAtPort: 'منفذ الوديعة البري',
+        heldSinceDate: '2022-06-14',
+        reasonHeld: 'حجز تقليدي لحين مراجعة الكفيل — منسي في الأرشيف القديم',
+        settlementStatus: 'محتجز_قديم',
+        notes: 'جزء من ملف +400 جواز محتجز متراكم',
+        createdAt: nowIso,
+        updatedAt: nowIso
+      },
+      {
+        id: 'hp-002',
+        archiveNumber: 'HLD-2023-0288',
+        holderName: 'يوسف حامد النوبي',
+        passportNumber: 'SD5519820',
+        nationality: 'السودان',
+        heldAtPort: 'مطار صنعاء الدولي',
+        heldSinceDate: '2023-09-03',
+        reasonHeld: 'إقامة منتهية وضمان غير مكتمل',
+        settlementStatus: 'محتجز_قديم',
+        notes: 'مطلوب استبداله ببطاقة QR وضمان مالي أو إحالة ملفه لاستخبارات الشرطة',
+        createdAt: nowIso,
+        updatedAt: nowIso
+      },
+      {
+        id: 'hp-003',
+        archiveNumber: 'HLD-2024-0391',
+        holderName: 'تيسفهانيس بيرهانو تيكلي',
+        passportNumber: 'ET3310942',
+        nationality: 'إثيوبيا',
+        heldAtPort: 'ميناء الحديدة البحري',
+        heldSinceDate: '2024-02-19',
+        reasonHeld: 'اشتباه دخول غير شرعي وتباين اسمي',
+        settlementStatus: 'محال_لاستخبارات_الشرطة',
+        policeIntelRef: 'PI-2026-4410',
+        handledBy: 'مسؤول الفرع للتشييك والتحري',
+        notes: 'أُحيل لفرع استخبارات الشرطة لمطابقة السجل الجنائي والترحيل النظامي',
+        createdAt: nowIso,
+        updatedAt: nowIso
+      },
+      {
+        id: 'hp-004',
+        archiveNumber: 'HLD-2025-0409',
+        holderName: 'رشيد منصور العجمي',
+        passportNumber: 'KW4401928',
+        nationality: 'الكويت',
+        heldAtPort: 'مطار صنعاء الدولي',
+        heldSinceDate: '2025-04-11',
+        reasonHeld: 'تأخير تجديد تصريح إقامة',
+        settlementStatus: 'محول_لبطاقة_QR_وضمان',
+        qrCardSerial: 'QRC-2026-0409',
+        depositAmountYer: 50000,
+        handledBy: 'مدير العمليات المركزية',
+        notes: 'تم استيفاء الضمان المالي وإعادة الجواز للوافد مع تفعيل بطاقة QR',
+        createdAt: nowIso,
+        updatedAt: nowIso
+      }
+    ];
+    saveHeldPassportSettlements(list);
+    kvSet(HELD_PASSPORTS_SEED_FLAG, '1');
+  }
+  return list;
+};
+
+export const saveHeldPassportSettlements = (list: HeldPassportSettlement[]) => {
+  kvSet('held_passport_settlements', JSON.stringify(list));
+};
+
+export const settleHeldPassport = (
+  settlementId: string,
+  params: {
+    targetStatus: HeldPassportSettlement['settlementStatus'];
+    depositAmountYer?: number;
+    policeIntelRef?: string;
+    localSponsorName?: string;
+    localSponsorNationalId?: string;
+    notes?: string;
+  }
+): { settlements: HeldPassportSettlement[]; createdQrCard?: SponsorAndStayControl; idWarning?: string } => {
+  const user = getCurrentUser();
+  const nowIso = new Date().toISOString();
+  let targetItem: HeldPassportSettlement | undefined;
+
+  if (params.localSponsorNationalId) {
+    const idCheck = inspectNationalIdPattern(params.localSponsorNationalId);
+    if (idCheck.isSuspicious000) {
+      return {
+        settlements: getHeldPassportSettlements(),
+        idWarning: idCheck.reason
+      };
+    }
+  }
+
+  const serial = `QRC-2026-${String(Math.floor(1000 + Math.random() * 8999))}`;
+  const updated = getHeldPassportSettlements().map(item => {
+    if (item.id !== settlementId) return item;
+    targetItem = item;
+    return {
+      ...item,
+      settlementStatus: params.targetStatus,
+      qrCardSerial: params.targetStatus === 'محول_لبطاقة_QR_وضمان' ? serial : item.qrCardSerial,
+      depositAmountYer: params.depositAmountYer ?? item.depositAmountYer,
+      policeIntelRef: params.policeIntelRef || item.policeIntelRef,
+      handledBy: user?.name || 'ضابط التسوية',
+      notes: params.notes || item.notes,
+      updatedAt: nowIso
+    };
+  });
+  saveHeldPassportSettlements(updated);
+
+  let createdQrCard: SponsorAndStayControl | undefined;
+  if (params.targetStatus === 'محول_لبطاقة_QR_وضمان' && targetItem) {
+    createdQrCard = {
+      id: `sp-${Date.now()}`,
+      travelerName: targetItem.holderName,
+      fullName: targetItem.holderName,
+      passportNumber: targetItem.passportNumber,
+      passportOrIdNumber: targetItem.passportNumber,
+      nationality: targetItem.nationality,
+      entryPort: targetItem.heldAtPort,
+      portName: targetItem.heldAtPort,
+      entryTimestamp: nowIso,
+      localSponsorName: params.localSponsorName || 'ضامن محلي معتمد (تسوية الأرشيف)',
+      localSponsorNationalId: params.localSponsorNationalId || '1000000001',
+      localSponsorPhone: '770000000',
+      phone: '770000000',
+      localSponsorAddress: 'صنعاء',
+      governorate: 'صنعاء',
+      investigatingOfficer: user?.name || 'ضابط التسوية',
+      hotelOrLandlordName: 'إقرار سكن مسجل بالتسوية',
+      hotelNotifiedAt: nowIso,
+      qrCardSerial: serial,
+      qrCardCode: `YEM-IDQR-${serial}`,
+      depositAmountYer: params.depositAmountYer || 50000,
+      depositReceiptNumber: `DEP-${Date.now().toString().slice(-6)}`,
+      depositStatus: 'محجوز_تأمين',
+      notes: `تمت تسوية الجواز المحتجز رقم ${targetItem.archiveNumber} واستبداله ببطاقة QR`,
+      createdAt: nowIso,
+      updatedAt: nowIso
+    };
+    saveSponsorStayControls([createdQrCard, ...getSponsorStayControls()]);
+  }
+
+  addAuditLog(
+    'تسوية جواز محتجز',
+    'الضامن والفنادق والضمان',
+    `تسوية الجواز المحتجز (${targetItem?.archiveNumber || settlementId}) إلى حالة: ${params.targetStatus}`,
+    settlementId
+  );
+
+  return { settlements: updated, createdQrCard };
+};
+
+// ============================================================================
+// 22. مناوبات الضباط 24 ساعة وتسليم العهدة الأمنية
+// ============================================================================
+
+const SHIFTS_SEED_FLAG = 'sovereign_seeded_officer_shifts_v1';
+
+export const getOfficerShifts = (): OfficerShiftRoster[] => {
+  const data = kvGet('officer_shift_roster');
+  let list: OfficerShiftRoster[] = [];
+  if (data) {
+    try {
+      list = JSON.parse(data);
+    } catch {
+      list = [];
+    }
+  }
+  if (!kvGet(SHIFTS_SEED_FLAG) && list.length === 0) {
+    const today = new Date().toISOString().split('T')[0];
+    const nowIso = new Date().toISOString();
+    list = [
+      {
+        id: 'shf-001',
+        portId: 'port-air-1',
+        portName: 'مطار صنعاء الدولي',
+        shiftDate: today,
+        shiftSlot: 'صباحية (08:00-16:00)',
+        primaryOfficerName: 'رائد / خالد المنصور',
+        primaryOfficerRank: 'رائد',
+        backupOfficerName: 'نقيب / يحيى السقاف',
+        openAlertsCount: 2,
+        handoverNotes: 'متابعة منفيست الرحلة UNO132H ومراجعة أذونات المرحلة الثالثة.',
+        status: 'نشطة_الآن',
+        createdAt: nowIso,
+        updatedAt: nowIso
+      },
+      {
+        id: 'shf-002',
+        portId: 'port-land-1',
+        portName: 'منفذ الوديعة البري',
+        shiftDate: today,
+        shiftSlot: 'مسائية (16:00-00:00)',
+        primaryOfficerName: 'نقيب / طارق العولقي',
+        primaryOfficerRank: 'نقيب',
+        backupOfficerName: 'ملازم أول / مازن الجابري',
+        openAlertsCount: 1,
+        handoverNotes: 'تطبيق مسح باركود المغادرة للوافدين وتصفية الضمانات المالية المستردة.',
+        status: 'مجدولة',
+        createdAt: nowIso,
+        updatedAt: nowIso
+      },
+      {
+        id: 'shf-003',
+        portId: 'port-sea-2',
+        portName: 'ميناء الحديدة البحري',
+        shiftDate: today,
+        shiftSlot: 'ليلية (00:00-08:00)',
+        primaryOfficerName: 'ملازم أول / وليد الشامي',
+        primaryOfficerRank: 'ملازم أول',
+        backupOfficerName: 'رقيب أول / عادل الدبعي',
+        openAlertsCount: 3,
+        handoverNotes: 'مراقبة خطوط السير القريبة من عيدنة والتأكد من إخطارات الفنادق خلال 24 ساعة.',
+        status: 'مجدولة',
+        createdAt: nowIso,
+        updatedAt: nowIso
+      }
+    ];
+    saveOfficerShifts(list);
+    kvSet(SHIFTS_SEED_FLAG, '1');
+  }
+  return list;
+};
+
+export const saveOfficerShifts = (list: OfficerShiftRoster[]) => {
+  kvSet('officer_shift_roster', JSON.stringify(list));
+};
+
+export const confirmShiftHandover = (shiftId: string, notes: string): OfficerShiftRoster[] => {
+  const nowIso = new Date().toISOString();
+  const updated = getOfficerShifts().map(s =>
+    s.id === shiftId
+      ? {
+          ...s,
+          handoverNotes: notes || s.handoverNotes,
+          handoverConfirmedAt: nowIso,
+          status: 'مكتملة_التسليم' as const,
+          updatedAt: nowIso
+        }
+      : s
+  );
+  saveOfficerShifts(updated);
+  addAuditLog('توثيق مناوبة', 'مناوبات المنافذ', `توثيق تسليم واستلام المناوبة ${shiftId}`, shiftId);
+  return updated;
+};
+
+export const computeOverstayFineEstimate = (expiryDateStr?: string): number => {
+  if (!expiryDateStr) return 0;
+  const expMs = Date.parse(expiryDateStr);
+  if (Number.isNaN(expMs)) return 0;
+  const daysDelta = Math.ceil((expMs - Date.now()) / 86_400_000);
+  return daysDelta < 0 ? Math.abs(daysDelta) * DEFAULT_OVERSTAY_DAILY_FINE_YER : 0;
+};
+
 
