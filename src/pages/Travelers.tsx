@@ -23,6 +23,7 @@ import {
 } from '@/lib/storage';
 import { hasPermission } from '@/lib/rbac';
 import { verifyOcrPassportAgainstWatchlist } from '@/lib/ocrWatchlistGuard';
+import { buildTravelerSearchIndex, searchTravelerIndex } from '@/lib/arabicSearchIndex';
 import { ImageOCRProcessor } from '@/components/ImageOCRProcessor';
 import { MlKitVisionResult } from '@/services/mlKitPassportSimulator';
 import { YEMEN_GOVERNORATES, COUNTRIES, ID_TYPES } from '@/lib/constants';
@@ -32,7 +33,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
-import { Plus, Search, Printer, Trash2, AlertCircle, Link as LinkIcon, FileText, Globe, User, MapPin, Download, Save, Image as ImageIcon, FileJson, Sparkles, Cloud, Camera, LayoutGrid, TableProperties, Eye, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Fingerprint, ScanLine, Stamp, Wrench, CheckCircle2, ShieldCheck, BadgeCheck, Building2, Calendar, Tag } from 'lucide-react';
+import { Plus, Search, Printer, Trash2, AlertCircle, Link as LinkIcon, FileText, Globe, User, UserCheck, MapPin, Download, Save, Image as ImageIcon, FileJson, Sparkles, Cloud, Camera, LayoutGrid, TableProperties, Eye, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Fingerprint, ScanLine, Stamp, Wrench, CheckCircle2, ShieldCheck, BadgeCheck, Building2, Calendar, Tag } from 'lucide-react';
 import { GoogleWorkspacePortal } from '@/components/GoogleWorkspacePortal';
 import { CameraScanner } from '@/components/CameraScanner';
 import { OfficialPrintReport } from '@/components/OfficialPrintReport';
@@ -72,7 +73,7 @@ import {
   handleEnterAdvanceFocus
 } from '@/components/SmartFormControls';
 import { VoiceDictationButton } from '@/components/VoiceDictationButton';
-import { syncUnifiedCommonFields } from '@/lib/unifiedRecordFields';
+import { syncUnifiedCommonFields, getTodayIsoDate, composeEnrichedAdditionalInfo } from '@/lib/unifiedRecordFields';
 import { inspectNationalIdPattern } from '@/lib/identityForensics';
 import { SOVEREIGN_PORTS } from '@/lib/constants';
 
@@ -103,6 +104,12 @@ const emptyTraveler = (): Partial<Traveler> => ({
   center: localStorage.getItem('config_centerName') || 'المركز الرئيسي - العاصمة صنعاء',
   agency: '', agencyId: '',
   receiveDate: '', exitDate: '', status: '', returnReason: '', visaType: '',
+  entryDate: getTodayIsoDate(),
+  sourceFileName: '',
+  sponsorName: '',
+  sponsorPhone: '',
+  sponsorNationalId: '',
+  sponsorAddress: '',
   additionalInfo: '',
 });
 
@@ -529,6 +536,15 @@ const Travelers = () => {
       updatedForm.lastName
     ].filter(Boolean).join(' ');
 
+    const resolvedEntryDate = updatedForm.entryDate || getTodayIsoDate();
+    updatedForm.entryDate = resolvedEntryDate;
+    updatedForm.additionalInfo = composeEnrichedAdditionalInfo({
+      existingInfo: updatedForm.additionalInfo || updatedForm.notes,
+      unmappedFields: updatedForm.unmappedFields,
+      sourceFileName: updatedForm.sourceFileName,
+      entryDate: resolvedEntryDate,
+    });
+
     Object.assign(
       updatedForm,
       syncUnifiedCommonFields(
@@ -546,7 +562,8 @@ const Travelers = () => {
           portKey: 'center',
           officerKey: 'investigatingOfficer',
           notesKey: 'additionalInfo'
-        }
+        },
+        { enrichAdditionalInfo: true }
       )
     );
 
@@ -721,15 +738,15 @@ const Travelers = () => {
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'ar'));
   }, [travelers]);
 
+  const travelerSearchIndex = useMemo(() => buildTravelerSearchIndex(travelers), [travelers]);
+  const indexedSearchMatchedIds = useMemo(
+    () => searchTravelerIndex(travelerSearchIndex, search),
+    [travelerSearchIndex, search]
+  );
+
   const filtered = useMemo(() => travelers.filter(t => {
-    const normSearch = normalizeArabic(search);
-    const fullName = normalizeArabic(`${t.firstName} ${t.secondName} ${t.thirdName} ${t.fourthName} ${t.lastName} ${t.passportName || ''}`);
     const matchesSearch =
-      !search ||
-      fullName.includes(normSearch) ||
-      normalizeArabic(t.idNumber).includes(normSearch) ||
-      normalizeArabic(t.agency || '').includes(normSearch) ||
-      normalizeArabic(t.returnReason || '').includes(normSearch);
+      !indexedSearchMatchedIds || indexedSearchMatchedIds.has(String(t.id));
 
     const matchesCountry = filters.country === 'الكل' || t.country === filters.country;
     const matchesTravel = filters.travelAllowed === 'الكل' || t.travelAllowed === filters.travelAllowed;
@@ -841,7 +858,39 @@ const Travelers = () => {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" dir="rtl">
-                <DropdownMenuItem onClick={() => exportToExcel(filtered, 'كشف_المسافرين')}>
+                <DropdownMenuItem
+                  onClick={() =>
+                    exportToExcel(
+                      filtered.map((t, i) => ({
+                        'م': t.serialNumber || i + 1,
+                        'الاسم الكامل': getTravelerDisplayName(t),
+                        'الاسم بالجواز': t.passportName || '',
+                        'رقم الجواز / الوثيقة': t.idNumber,
+                        'نوع الوثيقة': t.idType,
+                        'الرقم الوطني': t.nationalId || '',
+                        'الجنسية / البلد': t.country,
+                        'المحافظة': t.governorate || '',
+                        'رقم الهاتف': t.phone || '',
+                        'المركز / المنفذ': t.center || t.portName || '',
+                        'إسم الوكالة': t.agency || '',
+                        'التأشيرة': t.visaType || t.visitReason || '',
+                        'تاريخ الخروج': t.exitDate || t.receiveDate || '',
+                        'تاريخ الإدخال': t.entryDate || t.createdAt?.slice(0, 10) || '',
+                        'اسم الكفيل / الضامن': t.sponsorName || '',
+                        'هاتف الكفيل': t.sponsorPhone || '',
+                        'رقم هوية الكفيل': t.sponsorNationalId || '',
+                        'عنوان الكفيل': t.sponsorAddress || '',
+                        'الحالة': t.status || '',
+                        'سبب الإرتجاع': t.returnReason || '',
+                        'السماح بالسفر': t.travelAllowed,
+                        'الضابط المحقق': t.investigatingOfficer || '',
+                        'اسم الملف المستورد': t.sourceFileName || '',
+                        'معلومات إضافية': t.additionalInfo || t.notes || ''
+                      })),
+                      'كشف_المسافرين'
+                    )
+                  }
+                >
                   <FileJson className="h-4 w-4 ml-2 text-green-600" /> Excel
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => exportToPDF('travelers-table', 'كشف_المسافرين')}>
@@ -1134,8 +1183,23 @@ const Travelers = () => {
                   </div>
                   <div className="flex items-center gap-1.5 text-slate-600 min-w-0">
                     <Calendar className="h-3 w-3 text-amber-600 shrink-0" />
-                    <span className="truncate font-mono tabular-nums">{exitDateStr}</span>
+                    <span className="truncate font-mono tabular-nums" title="تاريخ الخروج / الإدخال">
+                      {exitDateStr !== '-' ? exitDateStr : `إدخال: ${t.entryDate || t.createdAt?.slice(0, 10) || '-'}`}
+                    </span>
                   </div>
+                  {(t.sponsorName || t.entryDate) && (
+                    <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/70 text-[10px] text-slate-600">
+                      {t.sponsorName && (
+                        <span className="flex items-center gap-1 truncate font-semibold text-indigo-800">
+                          <UserCheck className="h-3 w-3 shrink-0" />
+                          الكفيل: {t.sponsorName}
+                        </span>
+                      )}
+                      <span className="font-mono tabular-nums text-slate-500">
+                        تاريخ الإدخال: {t.entryDate || t.createdAt?.slice(0, 10) || '-'}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {t.returnReason && (
@@ -1217,13 +1281,14 @@ const Travelers = () => {
               <TableHead className="text-right">إسم الوكالة</TableHead>
               <TableHead className="text-right">التأشيرة</TableHead>
               <TableHead className="text-right">ت. الخروج</TableHead>
+              <TableHead className="text-right">تاريخ الإدخال / الكفيل</TableHead>
               <TableHead className="text-right">الحالة / سبب الإرتجاع</TableHead>
               <TableHead className="text-right no-print">إجراءات</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {filtered.length === 0 ? (
-              <TableRow><TableCell colSpan={9} className="text-center py-10 text-muted-foreground">لا توجد بيانات</TableCell></TableRow>
+              <TableRow><TableCell colSpan={10} className="text-center py-10 text-muted-foreground">لا توجد بيانات</TableCell></TableRow>
             ) : paginatedTravelers.map((t, idx) => {
               const displayName = getTravelerDisplayName(t);
               const visaStatusClean = cleanArabicText(t.status || '');
@@ -1277,6 +1342,16 @@ const Travelers = () => {
                   </TableCell>
                   <TableCell className="text-right text-xs font-medium">{visaLabel}</TableCell>
                   <TableCell className="text-right font-mono tabular-nums text-xs">{exitDateStr}</TableCell>
+                  <TableCell className="text-right text-xs">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="font-mono tabular-nums text-slate-700">{t.entryDate || t.createdAt?.slice(0, 10) || '-'}</span>
+                      {t.sponsorName && (
+                        <span className="text-[11px] font-semibold text-indigo-700 truncate max-w-[150px]" title={t.sponsorName}>
+                          كفيل: {t.sponsorName}
+                        </span>
+                      )}
+                    </div>
+                  </TableCell>
                   <TableCell className="text-right text-xs">
                     <div className="flex flex-col gap-0.5">
                       <div className="flex items-center gap-1 flex-wrap">
@@ -1615,6 +1690,24 @@ const Travelers = () => {
                 />
               </div>
               <div>
+                <label className="text-xs text-muted-foreground">تاريخ الإدخال للبيانات</label>
+                <Input
+                  type="date"
+                  value={form.entryDate || getTodayIsoDate()}
+                  onChange={e => f('entryDate', e.target.value)}
+                  className="text-right font-mono tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="text-xs text-muted-foreground">اسم الملف المستورد (إن وجد)</label>
+                <Input
+                  value={form.sourceFileName || ''}
+                  onChange={e => f('sourceFileName', e.target.value)}
+                  placeholder="اسم الملف المصدر..."
+                  className="text-right text-xs"
+                />
+              </div>
+              <div>
                 <label className="text-xs text-muted-foreground">الحالة (مؤشر / مرتجع)</label>
                 <SearchableCombobox
                   value={form.status || ''}
@@ -1624,6 +1717,60 @@ const Travelers = () => {
                 />
               </div>
               <div><label className="text-xs text-muted-foreground">سبب الإرتجاع</label><Input value={form.returnReason || ''} onChange={e => f('returnReason', e.target.value)} placeholder="يُملأ في حال كانت الحالة مرتجع" className="text-right" /></div>
+
+              {/* Sponsor Information Card */}
+              <div className="col-span-full rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-3 space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-900">
+                  <UserCheck className="h-4 w-4 text-indigo-600 shrink-0" />
+                  <span>بيانات الكفيل / الضامن المحلي (اختياري)</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  <div>
+                    <label className="text-xs text-muted-foreground">اسم الكفيل / الضامن</label>
+                    <Input
+                      value={form.sponsorName || ''}
+                      onChange={e => f('sponsorName', e.target.value)}
+                      placeholder="الاسم الكامل للكفيل..."
+                      className="bg-white text-right"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-muted-foreground">هاتف الكفيل</label>
+                    <Input
+                      value={form.sponsorPhone || ''}
+                      onChange={e => f('sponsorPhone', e.target.value)}
+                      placeholder="77xxxxxxx"
+                      dir="ltr"
+                      className="bg-white font-mono tabular-nums text-left"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-muted-foreground">رقم هوية الكفيل (كاشف 000)</label>
+                    <Input
+                      value={form.sponsorNationalId || ''}
+                      onChange={e => f('sponsorNationalId', e.target.value)}
+                      placeholder="الرقم الوطني للكفيل..."
+                      dir="ltr"
+                      className={`bg-white font-mono tabular-nums text-left ${inspectNationalIdPattern(form.sponsorNationalId).isSuspicious000 ? 'border-rose-500 ring-1 ring-rose-300' : ''}`}
+                    />
+                    {inspectNationalIdPattern(form.sponsorNationalId).isSuspicious000 && (
+                      <p className="text-[11px] font-bold text-rose-700 mt-1">
+                        {inspectNationalIdPattern(form.sponsorNationalId).reason}
+                      </p>
+                    )}
+                  </div>
+                  <div>
+                    <label className="text-xs text-muted-foreground">عنوان الكفيل</label>
+                    <Input
+                      value={form.sponsorAddress || ''}
+                      onChange={e => f('sponsorAddress', e.target.value)}
+                      placeholder="المحافظة / الحي / العنوان..."
+                      className="bg-white text-right"
+                    />
+                  </div>
+                </div>
+              </div>
+
               <div className="col-span-full">
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <label className="text-xs text-muted-foreground">نتائج المباينة الأمنية</label>
@@ -1642,7 +1789,7 @@ const Travelers = () => {
               </div>
               <div className="col-span-full">
                 <div className="flex items-center justify-between gap-2 mb-1">
-                  <label className="text-xs text-muted-foreground">معلومات إضافية وملاحظات التدقيق (بيانات تكميلية / كفيل / عمل)</label>
+                  <label className="text-xs text-muted-foreground">معلومات إضافية وملاحظات التدقيق (يُضاف فيها الحقول غير المصنفة، اسم الملف المستورد، وتاريخ الإدخال)</label>
                   <VoiceDictationButton
                     label="إملاء الملاحظات"
                     contextHint="ملاحظات تدقيق مسافر، كفيل، أو جهة عمل"
@@ -1658,7 +1805,7 @@ const Travelers = () => {
                   value={form.additionalInfo || ''}
                   onChange={e => f('additionalInfo', e.target.value)}
                   className="text-right font-sans"
-                  placeholder="أي معلومات إضافية، بيانات الكفيل، جهة العمل، أرقام الموبايل الإضافية، أو الملاحظات الواردة من الكشوفات..."
+                  placeholder="أي معلومات إضافية، الحقول غير المصنفة من الملفات، اسم الملف المستورد، وتاريخ الإدخال..."
                   rows={3}
                 />
               </div>
@@ -1890,6 +2037,19 @@ const Travelers = () => {
                   </span>
                 </div>
                 <div><span className="text-muted-foreground block text-xs">الوجهة</span> {viewingTraveler.destination || '-'}</div>
+                <div><span className="text-muted-foreground block text-xs">تاريخ الإدخال للبيانات</span> <span className="font-mono tabular-nums font-semibold">{viewingTraveler.entryDate || viewingTraveler.createdAt?.slice(0, 10) || '-'}</span></div>
+                {viewingTraveler.sourceFileName && (
+                  <div><span className="text-muted-foreground block text-xs">اسم الملف المستورد</span> <span className="font-semibold text-indigo-800">{viewingTraveler.sourceFileName}</span></div>
+                )}
+                {(viewingTraveler.sponsorName || viewingTraveler.sponsorPhone || viewingTraveler.sponsorNationalId || viewingTraveler.sponsorAddress) && (
+                  <>
+                    <div className="col-span-full border-b pb-1 font-bold text-primary mt-2">بيانات الكفيل / الضامن المحلي</div>
+                    <div><span className="text-muted-foreground block text-xs">اسم الكفيل</span> {viewingTraveler.sponsorName || '-'}</div>
+                    <div><span className="text-muted-foreground block text-xs">هاتف الكفيل</span> <span className="font-mono tabular-nums">{viewingTraveler.sponsorPhone || '-'}</span></div>
+                    <div><span className="text-muted-foreground block text-xs">رقم هوية الكفيل</span> <span className="font-mono tabular-nums">{viewingTraveler.sponsorNationalId || '-'}</span></div>
+                    <div><span className="text-muted-foreground block text-xs">عنوان الكفيل</span> {viewingTraveler.sponsorAddress || '-'}</div>
+                  </>
+                )}
                 {viewingTraveler.returnReason && (
                   <div className="col-span-full bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-amber-900">
                     <span className="text-amber-700 block text-xs font-bold mb-0.5">سبب الإرتجاع</span>

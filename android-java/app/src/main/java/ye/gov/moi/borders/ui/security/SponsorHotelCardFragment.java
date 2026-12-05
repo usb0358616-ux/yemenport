@@ -31,6 +31,7 @@ import ye.gov.moi.borders.data.entity.SponsorAndCardEntity;
 import ye.gov.moi.borders.data.entity.UserEntity;
 import ye.gov.moi.borders.engine.IdentityForensicsEngine;
 import ye.gov.moi.borders.engine.RbacManager;
+import ye.gov.moi.borders.engine.UnifiedRecordUtils;
 import ye.gov.moi.borders.ui.modules.PermitQrActivity;
 
 /**
@@ -45,7 +46,8 @@ public class SponsorHotelCardFragment extends Fragment {
     private LinearLayout llContainer;
 
     private TextInputEditText etTravelerName, etPassport, etNationality,
-        etSponsorName, etSponsorId, etSponsorPhone, etHotel, etDepositYer;
+        etSponsorName, etSponsorId, etSponsorPhone, etSponsorAddress,
+        etHotel, etDepositYer, etEntryDate, etNotes;
 
     @Nullable
     @Override
@@ -67,8 +69,12 @@ public class SponsorHotelCardFragment extends Fragment {
         etSponsorName = view.findViewById(R.id.etSpSponsorName);
         etSponsorId = view.findViewById(R.id.etSpSponsorId);
         etSponsorPhone = view.findViewById(R.id.etSpSponsorPhone);
+        etSponsorAddress = view.findViewById(R.id.etSpSponsorAddress);
         etHotel = view.findViewById(R.id.etSpHotel);
         etDepositYer = view.findViewById(R.id.etSpDepositYer);
+        etEntryDate = view.findViewById(R.id.etSpEntryDate);
+        etNotes = view.findViewById(R.id.etSpNotes);
+        etEntryDate.setText(UnifiedRecordUtils.todayIsoDate());
 
         view.findViewById(R.id.btnModeSponsors).setOnClickListener(v -> {
             showHeldMode = false;
@@ -107,6 +113,9 @@ public class SponsorHotelCardFragment extends Fragment {
 
         String nat = getText(etNationality);
         String hotel = getText(etHotel);
+        String sponsorAddr = getText(etSponsorAddress);
+        String entryDate = UnifiedRecordUtils.resolveEntryDate(getText(etEntryDate));
+        String rawNotes = getText(etNotes);
         long deposit = 50000L;
         try {
             deposit = Long.parseLong(getText(etDepositYer));
@@ -126,16 +135,25 @@ public class SponsorHotelCardFragment extends Fragment {
             c.nationality = nat.isEmpty() ? "غير محدد" : nat;
             c.entryPort = user != null ? user.portOrDepartment : "مطار صنعاء الدولي";
             c.entryTimestampMs = System.currentTimeMillis();
+            c.entryDate = entryDate;
             c.localSponsorName = sponsorName;
             c.localSponsorNationalId = idCheck.normalizedDigits;
             c.localSponsorPhone = sponsorPhone;
+            c.localSponsorAddress = sponsorAddr;
+            c.sponsorName = sponsorName;
+            c.sponsorNationalId = idCheck.normalizedDigits;
+            c.sponsorPhone = sponsorPhone;
+            c.sponsorAddress = sponsorAddr;
             c.hotelOrLandlordName = hotel.isEmpty() ? "غير محدد بعد" : hotel;
             c.qrCardSerial = "QRC-2026-" + seq;
             c.qrCardCode = "YEM-IDQR-2026-" + seq;
             c.depositAmountYer = finalDeposit;
             c.depositStatus = "محجوز_تأمين";
-            IdentityForensicsEngine.SensitiveZoneMatch zm = IdentityForensicsEngine.detectSensitiveZone(hotel);
+            IdentityForensicsEngine.SensitiveZoneMatch zm = IdentityForensicsEngine.detectSensitiveZone(hotel + " " + sponsorAddr);
             c.sensitiveZoneAlert = zm.isSensitive ? zm.alertText : "";
+            String enriched = UnifiedRecordUtils.composeEnrichedAdditionalInfo(rawNotes, c.sourceFileName, entryDate, null);
+            c.additionalInfo = enriched;
+            c.notes = enriched;
             c.createdAt = now;
             c.updatedAt = now;
 
@@ -158,6 +176,10 @@ public class SponsorHotelCardFragment extends Fragment {
                 etPassport.setText("");
                 etSponsorName.setText("");
                 etSponsorId.setText("");
+                etSponsorPhone.setText("");
+                etSponsorAddress.setText("");
+                etNotes.setText("");
+                etEntryDate.setText(UnifiedRecordUtils.todayIsoDate());
                 Toast.makeText(requireContext(), "تم إصدار بطاقة QR (" + c.qrCardSerial + ") بنجاح", Toast.LENGTH_SHORT).show();
                 refreshView();
             });
@@ -208,12 +230,17 @@ public class SponsorHotelCardFragment extends Fragment {
             title.setTypeface(null, android.graphics.Typeface.BOLD);
             col.addView(title);
 
+            String extraInfo = c.additionalInfo != null && !c.additionalInfo.isEmpty() ? c.additionalInfo : c.notes;
+            String spAddr = c.localSponsorAddress != null && !c.localSponsorAddress.isEmpty() ? c.localSponsorAddress : c.sponsorAddress;
             TextView details = new TextView(requireContext());
             details.setText(
-                "الجواز: " + c.passportNumber + " (" + c.nationality + ")\n" +
-                "الضامن: " + c.localSponsorName + " (هوية: " + c.localSponsorNationalId + " | " + c.localSponsorPhone + ")\n" +
+                "الجواز: " + c.passportNumber + " (" + c.nationality + ")" +
+                (c.entryDate != null && !c.entryDate.isEmpty() ? " | تاريخ الإدخال: " + c.entryDate : "") + "\n" +
+                "الضامن: " + c.localSponsorName + " (هوية: " + c.localSponsorNationalId + " | " + c.localSponsorPhone +
+                (spAddr != null && !spAddr.isEmpty() ? " | " + spAddr : "") + ")\n" +
                 "الفندق: " + c.hotelOrLandlordName + " | التأمين: " + c.depositAmountYer + " ر.ي (" + c.depositStatus.replace("_", " ") + ")\n" +
-                "إخطار الفندق (24س): " + (c.hotelNotifiedAt != null && !c.hotelNotifiedAt.isEmpty() ? "تم الإخطار" : (overdue ? "متأخر > 24 ساعة!" : "بانتظار الإخطار"))
+                "إخطار الفندق (24س): " + (c.hotelNotifiedAt != null && !c.hotelNotifiedAt.isEmpty() ? "تم الإخطار" : (overdue ? "متأخر > 24 ساعة!" : "بانتظار الإخطار")) +
+                (extraInfo != null && !extraInfo.isEmpty() ? "\nمعلومات إضافية: " + extraInfo : "")
             );
             details.setTextColor(ContextCompat.getColor(requireContext(), R.color.sovereign_text_secondary));
             details.setTextSize(12f);

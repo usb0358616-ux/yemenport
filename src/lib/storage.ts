@@ -28,11 +28,20 @@ import {
   DEFAULT_OVERSTAY_DAILY_FINE_YER
 } from './constants';
 import { detectSensitiveZoneRisk, inspectNationalIdPattern } from './identityForensics';
-import { kvGet, kvSet, kvRemove } from './sovereignStorageBackend';
+import { kvGet, kvSet, kvRemove, kvKeysByPrefix } from './sovereignStorageBackend';
 import { cleanArabicText, normalizeArabic } from './arabicTextUtils';
 import { isStrictValidPersonRecord } from './nameSanitizer';
+import { composeEnrichedAdditionalInfo, getTodayIsoDate } from './unifiedRecordFields';
+import { sha256Hex } from './sha256';
 
 export { cleanArabicText, normalizeArabic };
+
+export const CLEAN_SLATE_KEY = 'sovereign_clean_slate_v1';
+export const AUTO_WIPE_BOOT_FLAG = 'sovereign_auto_wipe_20261202_v1';
+
+export function isCleanSlateMode(): boolean {
+  return kvGet(CLEAN_SLATE_KEY) === '1';
+}
 
 export const generateId = () => Math.random().toString(36).substr(2, 9);
 
@@ -426,6 +435,12 @@ export function smartMergeTraveler(
     returnReason: 'سبب الإرتجاع',
     photoUrl: 'الصورة الشخصية',
     vettingResult: 'نتيجة التدقيق',
+    entryDate: 'تاريخ الإدخال',
+    sourceFileName: 'اسم الملف المستورد',
+    sponsorName: 'اسم الكفيل / الضامن',
+    sponsorPhone: 'هاتف الكفيل',
+    sponsorNationalId: 'رقم هوية الكفيل',
+    sponsorAddress: 'عنوان الكفيل',
     additionalInfo: 'معلومات إضافية'
   };
 
@@ -445,7 +460,8 @@ export function smartMergeTraveler(
     'issueDate', 'expiryDate', 'birthDate', 'gender', 'nationalId',
     'governorate', 'phone', 'destination', 'visitReason',
     'agency', 'agencyId', 'center', 'visaType', 'receiveDate', 'exitDate', 'serialNumber',
-    'status', 'investigatingOfficer', 'returnReason', 'photoUrl'
+    'status', 'investigatingOfficer', 'returnReason', 'photoUrl',
+    'entryDate', 'sourceFileName', 'sponsorName', 'sponsorPhone', 'sponsorNationalId', 'sponsorAddress'
   ];
 
   for (const field of textFields) {
@@ -510,7 +526,7 @@ export function smartMergeTraveler(
     }
   }
 
-  // 6. إضافة التحديثات إلى حقل 'معلومات إضافية' (Additional Info) مع التاريخ
+  // 6. إضافة التحديثات إلى حقل 'معلومات إضافية' (Additional Info) مع التاريخ واسم الملف والحقول غير المصنفة
   const newNotes = (incoming.additionalInfo || '').trim();
   const fieldSummary = updatedFields.length > 0
     ? `تحديث الحقول الناقصة: [${updatedFields.map(f => fieldLabels[f] || f).join(', ')}]`
@@ -518,11 +534,19 @@ export function smartMergeTraveler(
 
   const mergeLogEntry = `[تحديث SmartMerge - ${dateStr} من ${sourceText}]: ${fieldSummary}${newNotes ? ` - ملاحظة إضافية: ${newNotes}` : ''}`;
 
-  if (!merged.additionalInfo || merged.additionalInfo.trim() === '') {
-    merged.additionalInfo = mergeLogEntry;
-  } else if (!merged.additionalInfo.includes(dateStr) || !merged.additionalInfo.includes(sourceText)) {
-    merged.additionalInfo = `${merged.additionalInfo}\n${mergeLogEntry}`;
+  let combinedAdditionalInfo = merged.additionalInfo || '';
+  if (!combinedAdditionalInfo.trim()) {
+    combinedAdditionalInfo = mergeLogEntry;
+  } else if (!combinedAdditionalInfo.includes(dateStr) || !combinedAdditionalInfo.includes(sourceText)) {
+    combinedAdditionalInfo = `${combinedAdditionalInfo}\n${mergeLogEntry}`;
   }
+
+  merged.additionalInfo = composeEnrichedAdditionalInfo({
+    existingInfo: combinedAdditionalInfo,
+    unmappedFields: (incoming as any).unmappedFields,
+    sourceFileName: incoming.sourceFileName || merged.sourceFileName,
+    entryDate: incoming.entryDate || merged.entryDate || dateStr,
+  });
 
   // Record history for SmartMergeReport (cap at latest 5 entries to keep IndexedDB lean)
   if (changes.length > 0) {
@@ -572,6 +596,15 @@ function buildNewTravelerRecord(incoming: Partial<Traveler>, now: string): Trave
   const inferredGov = incoming.governorate || inferGovernorateFromCenter(centerVal);
   const visaVal = cleanArabicText(incoming.visaType || '');
   const visitReasonVal = cleanArabicText(incoming.visitReason || '') || visaVal;
+  const entryDateVal = (incoming.entryDate || '').trim() || now.split('T')[0] || getTodayIsoDate();
+  const sourceFileVal = cleanArabicText(incoming.sourceFileName || '').trim() || undefined;
+
+  const enrichedAdditionalInfo = composeEnrichedAdditionalInfo({
+    existingInfo: incoming.additionalInfo || incoming.notes || '',
+    unmappedFields: (incoming as any).unmappedFields,
+    sourceFileName: sourceFileVal,
+    entryDate: entryDateVal,
+  });
 
   return {
     id: generateId(),
@@ -614,7 +647,14 @@ function buildNewTravelerRecord(incoming: Partial<Traveler>, now: string): Trave
     returnReason: cleanArabicText(incoming.returnReason || ''),
     investigatingOfficer: incoming.investigatingOfficer || '',
     requestNumber: incoming.requestNumber || '',
-    additionalInfo: cleanArabicText(incoming.additionalInfo || ''),
+    entryDate: entryDateVal,
+    sourceFileName: sourceFileVal,
+    sponsorName: cleanArabicText(incoming.sponsorName || '').trim() || undefined,
+    sponsorPhone: (incoming.sponsorPhone || '').trim() || undefined,
+    sponsorNationalId: (incoming.sponsorNationalId || '').trim() || undefined,
+    sponsorAddress: cleanArabicText(incoming.sponsorAddress || '').trim() || undefined,
+    additionalInfo: enrichedAdditionalInfo,
+    notes: enrichedAdditionalInfo,
     photoUrl: incoming.photoUrl,
     biometrics: incoming.biometrics,
     linkedReportIds: incoming.linkedReportIds || [],
@@ -979,6 +1019,7 @@ export const getSeizures = (): PassportSeizure[] => {
   if (data) {
     try { return JSON.parse(data); } catch { /* ignore */ }
   }
+  if (isCleanSlateMode()) return [];
   // Initial seed
   const initial: PassportSeizure[] = [
     {
@@ -1031,6 +1072,7 @@ export const getMigrants = (): UndocumentedMigrant[] => {
   if (data) {
     try { return JSON.parse(data); } catch { /* ignore */ }
   }
+  if (isCleanSlateMode()) return [];
   const initial: UndocumentedMigrant[] = [
     {
       id: 'mig-001',
@@ -1085,6 +1127,7 @@ export const getRefugees = (): RefugeeRecord[] => {
   if (data) {
     try { return JSON.parse(data); } catch { /* ignore */ }
   }
+  if (isCleanSlateMode()) return [];
   const initial: RefugeeRecord[] = [
     {
       id: 'ref-001',
@@ -1119,6 +1162,7 @@ export const getForeigners = (): ForeignerResident[] => {
   if (data) {
     try { return JSON.parse(data); } catch { /* ignore */ }
   }
+  if (isCleanSlateMode()) return [];
   const initial: ForeignerResident[] = [
     {
       id: 'for-001',
@@ -1152,6 +1196,7 @@ export const getMovementPermits = (): InternalMovementPermit[] => {
   if (data) {
     try { return JSON.parse(data); } catch { /* ignore */ }
   }
+  if (isCleanSlateMode()) return [];
   const initial: InternalMovementPermit[] = [
     {
       id: 'pm-001',
@@ -1193,6 +1238,7 @@ export const getCitizenshipCases = (): CitizenshipAndLegalCase[] => {
   if (data) {
     try { return JSON.parse(data); } catch { /* ignore */ }
   }
+  if (isCleanSlateMode()) return [];
   const initial: CitizenshipAndLegalCase[] = [
     {
       id: 'cit-001',
@@ -1246,6 +1292,7 @@ export const getMonitoredCompanies = (): MonitoredCompany[] => {
   if (data) {
     try { return JSON.parse(data); } catch { /* ignore */ }
   }
+  if (isCleanSlateMode()) return [];
   const initial: MonitoredCompany[] = [
     {
       id: 'comp-001',
@@ -1493,6 +1540,7 @@ export const getCorrespondence = (): OfficialCorrespondence[] => {
   if (data) {
     try { return JSON.parse(data); } catch { /* ignore */ }
   }
+  if (isCleanSlateMode()) return [];
   const initial: OfficialCorrespondence[] = [
     {
       id: 'corr-001',
@@ -1529,6 +1577,7 @@ export const getAuditLogs = (): AuditLogEntity[] => {
   if (data) {
     try { return JSON.parse(data); } catch { /* ignore */ }
   }
+  if (isCleanSlateMode()) return [];
   const initial: AuditLogEntity[] = [
     {
       id: 'log-001',
@@ -1553,6 +1602,54 @@ export const saveAuditLogs = (logs: AuditLogEntity[]) => {
   kvSet('sovereign_audit_logs', JSON.stringify(logs));
 };
 
+const computeAuditEntryHash = (entry: Omit<AuditLogEntity, 'entryHash'>): string => {
+  const canonical = [
+    entry.id,
+    entry.timestamp,
+    entry.officerUsername,
+    entry.action,
+    entry.targetModule,
+    entry.targetRecordId || '',
+    entry.details,
+    entry.prevHash || 'GENESIS'
+  ].join('|');
+  return sha256Hex(canonical);
+};
+
+export const verifyAuditLogChain = (): {
+  intact: boolean;
+  totalChained: number;
+  legacyUnchained: number;
+  brokenIds: string[];
+} => {
+  const logs = getAuditLogs(); // newest first
+  const chronological = [...logs].reverse();
+  const brokenIds: string[] = [];
+  let totalChained = 0;
+  let legacyUnchained = 0;
+  let expectedPrevHash = 'GENESIS';
+
+  for (const log of chronological) {
+    if (!log.entryHash) {
+      legacyUnchained++;
+      continue;
+    }
+    totalChained++;
+    const recalculated = computeAuditEntryHash({ ...log, prevHash: log.prevHash || 'GENESIS' });
+    if (log.entryHash !== recalculated || (totalChained > 1 && log.prevHash && log.prevHash !== expectedPrevHash)) {
+      brokenIds.push(log.id);
+    }
+    expectedPrevHash = log.entryHash;
+  }
+
+  return {
+    intact: brokenIds.length === 0,
+    totalChained,
+    legacyUnchained,
+    brokenIds
+  };
+};
+
 export const addAuditLog = (
   action: AuditLogEntity['action'],
   targetModule: AuditLogEntity['targetModule'],
@@ -1561,7 +1658,9 @@ export const addAuditLog = (
 ) => {
   const user = getCurrentUser();
   const currentLogs = getAuditLogs();
-  const newEntry: AuditLogEntity = {
+  const latestChained = currentLogs.find(l => Boolean(l.entryHash));
+  const prevHash = latestChained?.entryHash || 'GENESIS';
+  const baseEntry: Omit<AuditLogEntity, 'entryHash'> = {
     id: `log-${Date.now()}`,
     timestamp: new Date().toISOString(),
     officerUsername: user?.username || 'system',
@@ -1573,7 +1672,12 @@ export const addAuditLog = (
     targetRecordId,
     details,
     ipAddress: '127.0.0.1 (محلي)',
-    deviceInfo: navigator.userAgent.slice(0, 45)
+    deviceInfo: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 45) : 'Node/Test',
+    prevHash
+  };
+  const newEntry: AuditLogEntity = {
+    ...baseEntry,
+    entryHash: computeAuditEntryHash(baseEntry)
   };
   saveAuditLogs([newEntry, ...currentLogs].slice(0, 5000)); // retain last 5000
 };
@@ -1621,7 +1725,7 @@ export const getReports = (): Report[] => {
     }
   }
 
-  if (!kvGet(REPORT_2670_SEED_FLAG)) {
+  if (!kvGet(REPORT_2670_SEED_FLAG) && !isCleanSlateMode()) {
     const alreadyExists = list.some(
       r => r.autoNumber === '2670' || r.id === 'rep-intel-2670' || (r.title || '').includes('طلب السماح بالعبور من صنعاء الى عدن')
     );
@@ -1723,6 +1827,7 @@ export const getMofaRequests = (): MofaVisaRequest[] => {
       /* ignore */
     }
   }
+  if (isCleanSlateMode()) return [];
 
   const now = new Date().toISOString();
   const initial: MofaVisaRequest[] = [
@@ -2249,7 +2354,7 @@ export const getPreEntryPermits = (): PreEntryPermitAndOsint[] => {
       list = [];
     }
   }
-  if (!kvGet(PRE_ENTRY_SEED_FLAG) && list.length === 0) {
+  if (!kvGet(PRE_ENTRY_SEED_FLAG) && !isCleanSlateMode() && list.length === 0) {
     const now = new Date();
     const in5h = new Date(now.getTime() + 5 * 3_600_000).toISOString();
     const in7h = new Date(now.getTime() + 7.2 * 3_600_000).toISOString();
@@ -2445,7 +2550,7 @@ export const getQrCheckpointEvents = (): QrCheckpointEvent[] => {
       list = [];
     }
   }
-  if (!kvGet(QR_SEED_FLAG) && list.length === 0) {
+  if (!kvGet(QR_SEED_FLAG) && !isCleanSlateMode() && list.length === 0) {
     const nowIso = new Date().toISOString();
     list = [
       {
@@ -2583,7 +2688,7 @@ export const getSponsorStayControls = (): SponsorAndStayControl[] => {
       list = [];
     }
   }
-  if (!kvGet(SPONSOR_SEED_FLAG) && list.length === 0) {
+  if (!kvGet(SPONSOR_SEED_FLAG) && !isCleanSlateMode() && list.length === 0) {
     const now = new Date();
     const hrsAgo30 = new Date(now.getTime() - 30 * 3_600_000).toISOString();
     const hrsAgo6 = new Date(now.getTime() - 6 * 3_600_000).toISOString();
@@ -2672,7 +2777,7 @@ export const getHeldPassportSettlements = (): HeldPassportSettlement[] => {
       list = [];
     }
   }
-  if (!kvGet(HELD_PASSPORTS_SEED_FLAG) && list.length === 0) {
+  if (!kvGet(HELD_PASSPORTS_SEED_FLAG) && !isCleanSlateMode() && list.length === 0) {
     const nowIso = new Date().toISOString();
     list = [
       {
@@ -2848,7 +2953,7 @@ export const getOfficerShifts = (): OfficerShiftRoster[] => {
       list = [];
     }
   }
-  if (!kvGet(SHIFTS_SEED_FLAG) && list.length === 0) {
+  if (!kvGet(SHIFTS_SEED_FLAG) && !isCleanSlateMode() && list.length === 0) {
     const today = new Date().toISOString().split('T')[0];
     const nowIso = new Date().toISOString();
     list = [
@@ -2933,5 +3038,132 @@ export const computeOverstayFineEstimate = (expiryDateStr?: string): number => {
   const daysDelta = Math.ceil((expMs - Date.now()) / 86_400_000);
   return daysDelta < 0 ? Math.abs(daysDelta) * DEFAULT_OVERSTAY_DAILY_FINE_YER : 0;
 };
+
+// ============================================================================
+// 23. تصفير كافة البيانات المدخلة والتجريبية للبدء من الصفر مع حفظ المستخدمين والإعدادات
+// ============================================================================
+
+const OPERATIONAL_LIST_KEYS = [
+  'travelers',
+  'reports',
+  'movements',
+  'mofa_visa_requests',
+  'sovereign_seizures',
+  'sovereign_migrants',
+  'sovereign_refugees',
+  'sovereign_foreigners',
+  'sovereign_permits',
+  'sovereign_citizenship_cases',
+  'sovereign_companies',
+  'sovereign_correspondence',
+  'pre_entry_permits',
+  'qr_checkpoint_events',
+  'sponsor_stay_controls',
+  'held_passport_settlements',
+  'officer_shift_roster',
+  'sovereign_live_watchlist_alerts',
+  'sovereign_upload_batches',
+] as const;
+
+export interface ResetOperationalDataResult {
+  clearedCollections: number;
+  clearedRecordsEstimate: number;
+  clearedDrafts: number;
+  resetAt: string;
+}
+
+/**
+ * تصفير جميع البيانات المدخلة والتجريبية في المنظومة المحلية مع الإبقاء على:
+ * - حسابات المستخدمين والصلاحيات (RBAC)
+ * - المنافذ السيادية وضباط المنافذ
+ * - إعدادات المطور والتهيئة وقواعد الدماغ الذكي التأسيسية
+ */
+export function resetEnteredOperationalData(options?: { includeAuditLogs?: boolean }): ResetOperationalDataResult {
+  const includeAuditLogs = options?.includeAuditLogs !== false;
+  let clearedRecordsEstimate = 0;
+
+  // Prevent demo auto-seeds from re-spawning
+  kvSet(CLEAN_SLATE_KEY, '1');
+  kvSet(REPORT_2670_SEED_FLAG, '1');
+  kvSet(PRE_ENTRY_SEED_FLAG, '1');
+  kvSet(QR_SEED_FLAG, '1');
+  kvSet(SPONSOR_SEED_FLAG, '1');
+  kvSet(HELD_PASSPORTS_SEED_FLAG, '1');
+  kvSet(SHIFTS_SEED_FLAG, '1');
+
+  for (const key of OPERATIONAL_LIST_KEYS) {
+    const raw = kvGet(key);
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) clearedRecordsEstimate += parsed.length;
+      } catch {
+        // ignore
+      }
+    }
+    kvSet(key, '[]', { silentSync: true });
+  }
+
+  let clearedCollections = OPERATIONAL_LIST_KEYS.length;
+
+  if (includeAuditLogs) {
+    const rawAudit = kvGet('sovereign_audit_logs');
+    if (rawAudit) {
+      try {
+        const parsed = JSON.parse(rawAudit);
+        if (Array.isArray(parsed)) clearedRecordsEstimate += parsed.length;
+      } catch {
+        // ignore
+      }
+    }
+    kvSet('sovereign_audit_logs', '[]', { silentSync: true });
+    clearedCollections += 1;
+  }
+
+  // Clear saved form drafts
+  const draftKeys = kvKeysByPrefix('draft_');
+  for (const dk of draftKeys) {
+    kvRemove(dk);
+  }
+
+  const resetAt = new Date().toISOString();
+  // Record reset marker in sync meta so cloud auto-pull won't silently re-inject stale cloud demo data
+  const rawMeta = kvGet('sovereign_firebase_sync_meta');
+  let meta: Record<string, any> = {};
+  if (rawMeta) {
+    try {
+      meta = JSON.parse(rawMeta) || {};
+    } catch {
+      meta = {};
+    }
+  }
+  kvSet(
+    'sovereign_firebase_sync_meta',
+    JSON.stringify({ ...meta, resetAt, skipAutoPullAfterReset: true }),
+    { silentSync: true }
+  );
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('sovereign-data-updated', { detail: { source: 'reset' } }));
+  }
+
+  return {
+    clearedCollections,
+    clearedRecordsEstimate,
+    clearedDrafts: draftKeys.length,
+    resetAt,
+  };
+}
+
+/**
+ * تصفير تلقائي لمرة واحدة عند الإطلاق لتهيئة قاعدة بيانات نظيفة تماماً للبدء بالإدخال من الصفر.
+ */
+export function ensureInitialCleanSlateReset(): void {
+  if (!kvGet(AUTO_WIPE_BOOT_FLAG)) {
+    resetEnteredOperationalData({ includeAuditLogs: true });
+    kvSet(AUTO_WIPE_BOOT_FLAG, '1');
+  }
+}
+
 
 

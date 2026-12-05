@@ -113,6 +113,8 @@ export interface StoredSyncMeta {
   autoSync?: boolean;
   lastStats?: FullSyncResult;
   quotaBlockedUntil?: number;
+  resetAt?: string;
+  skipAutoPullAfterReset?: boolean;
 }
 
 export function getSavedUploadBatches(): UploadBatchSummary[] {
@@ -677,9 +679,78 @@ export async function syncAllModulesWithFirestore(
     totalPulled,
     modules: stats,
   };
-  saveStoredSyncMeta({ lastSyncAt: result.syncedAt, lastStats: result, quotaBlockedUntil: 0 });
+  saveStoredSyncMeta({
+    lastSyncAt: result.syncedAt,
+    lastStats: result,
+    quotaBlockedUntil: 0,
+    skipAutoPullAfterReset: false,
+  });
   if (onProgress) onProgress({ currentModule: 'اكتملت المزامنة', percent: 100 });
   return result;
+}
+
+/**
+ * حذف البيانات المدخلة والتجريبية من سحابة Firestore مع الإبقاء على سجلات التدقيق غير القابلة للحذف وضباط المنافذ وقواعد الدماغ.
+ */
+export async function wipeOperationalFirestoreCollections(
+  user: User,
+  onProgress?: (info: { currentModule: string; percent: number }) => void
+): Promise<{ deletedDocs: number; collectionsCleared: number }> {
+  if (!user.emailVerified) {
+    throw new Error('حساب Google غير موثق البريد الإلكتروني');
+  }
+  if (isFirestoreQuotaBlocked()) {
+    throw new Error('تم إيقاف عمليات Firestore مؤقتاً بسبب حصة القراءة اليومية.');
+  }
+
+  const wipeTargets = SYNC_MODULES.filter(
+    m => m.collectionName !== 'auditLogs' && m.collectionName !== 'portOfficers'
+  ).map(m => ({ collectionName: m.collectionName, label: m.label }));
+
+  wipeTargets.push({ collectionName: 'uploadBatches', label: 'حزم الرفع السحابي' });
+
+  let deletedDocs = 0;
+  let collectionsCleared = 0;
+
+  for (let idx = 0; idx < wipeTargets.length; idx++) {
+    const target = wipeTargets[idx];
+    if (onProgress) {
+      onProgress({
+        currentModule: `تصفير سحابة: ${target.label}`,
+        percent: Math.round(((idx + 1) / wipeTargets.length) * 100),
+      });
+    }
+    try {
+      const q = buildModuleQuery(target.collectionName, user);
+      const snap = await getDocs(q);
+      if (!snap.empty) {
+        const docs = snap.docs;
+        for (let i = 0; i < docs.length; i += MAX_BATCH_OPS) {
+          const slice = docs.slice(i, i + MAX_BATCH_OPS);
+          const batch = writeBatch(db);
+          slice.forEach(d => batch.delete(d.ref));
+          await batch.commit();
+          deletedDocs += slice.length;
+        }
+      }
+      remoteMetaByModule.delete(target.collectionName);
+      collectionsCleared++;
+    } catch (err) {
+      if (isQuotaExceededError(err)) {
+        markFirestoreQuotaBlocked();
+        throw err;
+      }
+      console.warn(`Cloud wipe skipped for ${target.collectionName}:`, err);
+    }
+  }
+
+  saveStoredSyncMeta({
+    lastSyncAt: new Date().toISOString(),
+    resetAt: new Date().toISOString(),
+    skipAutoPullAfterReset: false,
+  });
+
+  return { deletedDocs, collectionsCleared };
 }
 
 /**

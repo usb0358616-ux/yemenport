@@ -26,6 +26,7 @@ import ye.gov.moi.borders.data.AppDatabase;
 import ye.gov.moi.borders.data.SovereignSeedManager;
 import ye.gov.moi.borders.data.entity.ReportEntity;
 import ye.gov.moi.borders.engine.IdentityForensicsEngine;
+import ye.gov.moi.borders.engine.UnifiedRecordUtils;
 
 public class ReportsFragment extends Fragment {
 
@@ -57,9 +58,11 @@ public class ReportsFragment extends Fragment {
             List<ReportEntity> list = AppDatabase.getInstance(requireContext()).modulesDao().getReports(100, 0);
             List<GenericCardAdapter.CardItem> items = new ArrayList<>();
             for (ReportEntity r : list) {
+                String spPart = r.sponsorName != null && !r.sponsorName.isEmpty() ? " • الكفيل: " + r.sponsorName : "";
+                String dtPart = r.entryDate != null && !r.entryDate.isEmpty() ? " • الإدخال: " + r.entryDate : "";
                 items.add(new GenericCardAdapter.CardItem(
                     r.id, r.title, r.priority,
-                    r.autoNumber + " • " + r.status + " • " + r.description, r
+                    r.autoNumber + " • " + r.status + " • " + r.description + spPart + dtPart, r
                 ));
             }
             if (!isAdded()) return;
@@ -87,12 +90,19 @@ public class ReportsFragment extends Fragment {
         EditText etPort = new EditText(requireContext()); etPort.setHint("المنفذ / المركز");
         EditText etOfficer = new EditText(requireContext()); etOfficer.setHint("الضابط المسؤول");
         EditText etDesc = new EditText(requireContext()); etDesc.setHint("التفاصيل والإجراءات");
-        EditText etNotes = new EditText(requireContext()); etNotes.setHint("ملاحظات عامة موحدة");
+        EditText etEntryDate = new EditText(requireContext()); etEntryDate.setHint("تاريخ الإدخال (YYYY-MM-DD)"); etEntryDate.setText(UnifiedRecordUtils.todayIsoDate());
+        EditText etSponsorName = new EditText(requireContext()); etSponsorName.setHint("اسم الكفيل / الضامن");
+        EditText etSponsorPhone = new EditText(requireContext()); etSponsorPhone.setHint("هاتف الكفيل");
+        EditText etSponsorId = new EditText(requireContext()); etSponsorId.setHint("هوية الكفيل (كاشف 000)");
+        EditText etSponsorAddress = new EditText(requireContext()); etSponsorAddress.setHint("عنوان الكفيل");
+        EditText etNotes = new EditText(requireContext()); etNotes.setHint("معلومات إضافية وملاحظات");
 
         ll.addView(etTitle); ll.addView(etPass); ll.addView(etName);
         ll.addView(etNatId); ll.addView(etNat); ll.addView(etPhone);
         ll.addView(etGov); ll.addView(etPort); ll.addView(etOfficer);
-        ll.addView(etDesc); ll.addView(etNotes);
+        ll.addView(etDesc); ll.addView(etEntryDate);
+        ll.addView(etSponsorName); ll.addView(etSponsorPhone); ll.addView(etSponsorId); ll.addView(etSponsorAddress);
+        ll.addView(etNotes);
 
         new AlertDialog.Builder(requireContext())
             .setTitle("إنشاء بلاغ ضبط / تعميم أمني موحد")
@@ -104,7 +114,16 @@ public class ReportsFragment extends Fragment {
                     Toast.makeText(requireContext(), "تحذير أمني: " + idCheck.reason, Toast.LENGTH_LONG).show();
                     return;
                 }
+                String spId = etSponsorId.getText().toString().trim();
+                IdentityForensicsEngine.IdAuditResult spCheck = IdentityForensicsEngine.inspectNationalId000(spId);
+                if (spCheck.isSuspicious000) {
+                    Toast.makeText(requireContext(), "تحذير أمني (الكفيل): " + spCheck.reason, Toast.LENGTH_LONG).show();
+                    return;
+                }
                 String now = SovereignSeedManager.nowIso();
+                String entryDate = UnifiedRecordUtils.resolveEntryDate(etEntryDate.getText().toString());
+                String enriched = UnifiedRecordUtils.composeEnrichedAdditionalInfo(etNotes.getText().toString(), "", entryDate, null);
+
                 ReportEntity r = new ReportEntity();
                 r.id = "rpt-" + UUID.randomUUID().toString().substring(0, 8);
                 r.autoNumber = "بلاغ-" + (1000 + (int)(Math.random() * 8999));
@@ -118,10 +137,16 @@ public class ReportsFragment extends Fragment {
                 r.portName = etPort.getText().toString().trim();
                 r.investigatingOfficer = etOfficer.getText().toString().trim();
                 r.description = etDesc.getText().toString().trim();
-                r.notes = etNotes.getText().toString().trim();
+                r.entryDate = entryDate;
+                r.sponsorName = etSponsorName.getText().toString().trim();
+                r.sponsorPhone = etSponsorPhone.getText().toString().trim();
+                r.sponsorNationalId = spId;
+                r.sponsorAddress = etSponsorAddress.getText().toString().trim();
+                r.additionalInfo = enriched;
+                r.notes = enriched;
                 r.priority = "سري وعاجل";
                 r.status = "جديد";
-                r.reportDate = now.substring(0, 10);
+                r.reportDate = entryDate;
                 r.createdAt = now;
                 r.updatedAt = now;
                 AppDatabase.DB_EXECUTOR.execute(() -> {

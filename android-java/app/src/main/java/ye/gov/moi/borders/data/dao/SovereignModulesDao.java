@@ -138,4 +138,25 @@ public interface SovereignModulesDao {
     List<PortOfficerEntity> getAllOfficers();
     @Query("SELECT COUNT(*) FROM port_officers")
     int countOfficers();
+
+    @Query("DELETE FROM seizures")
+    void deleteAllSeizures();
+    @Query("DELETE FROM migrants")
+    void deleteAllMigrants();
+    @Query("DELETE FROM refugees")
+    void deleteAllRefugees();
+    @Query("DELETE FROM foreigners")
+    void deleteAllForeigners();
+    @Query("DELETE FROM movement_permits")
+    void deleteAllPermits();
+    @Query("DELETE FROM citizenship_cases")
+    void deleteAllCitizenshipCases();
+    @Query("DELETE FROM monitored_companies")
+    void deleteAllCompanies();
+    @Query("DELETE FROM correspondence")
+    void deleteAllCorrespondences();
+    @Query("DELETE FROM movements")
+    void deleteAllMovements();
+    @Query("DELETE FROM reports")
+    void deleteAllReports();
 }

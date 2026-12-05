@@ -35,10 +35,10 @@ import { InsightSuggestionView, InsightFileItem, ExtractedEntities } from './Ins
 import { ImportPreviewReviewPane } from './ImportPreviewReviewPane';
 import { FilePreviewList } from './FilePreviewList';
 import { ImportAnalyticsPatternsView } from './ImportAnalyticsPatternsView';
-import { SmartMappingDialog } from './SmartMappingDialog';
+import { SmartMappingDialog, SmartMappingFilePayload, SmartMappingFileDecision } from './SmartMappingDialog';
 import {
   parseExcelLocally,
-  parsePdfLocally,
+  parsePdfWithDetails,
   extractStructuredPdfPages,
   extractPdfReportSummary,
   renderPdfPagesToImages,
@@ -46,8 +46,28 @@ import {
   sanitizeExtractedArabicName,
   splitFullName
 } from '../lib/localDocumentParser';
-import { extractAndValidatePersonName, isStrictValidPersonRecord, splitFullNameParts } from '../lib/nameSanitizer';
+import {
+  DepartmentValidationCategory,
+  extractAndValidatePersonName,
+  isStrictValidPersonRecord,
+  splitFullNameParts,
+  validateRecordForDepartment
+} from '../lib/nameSanitizer';
 import { cleanArabicText, normalizeArabic } from '../lib/storage';
+import { getTodayIsoDate, composeEnrichedAdditionalInfo } from '../lib/unifiedRecordFields';
+import {
+  BatchImportDefaults,
+  findMatchingImportProfile,
+  incrementProfileUsage
+} from '../lib/importProfileStore';
+import {
+  applyHeaderRowAndMapping,
+  buildAutoColumnMapping,
+  extractHeadersFromRow,
+  inspectRawSpreadsheet,
+  RawSheetData,
+  RejectedImportRow
+} from '../lib/rawSheetInspector';
 import { useFirebaseSync } from './FirebaseProvider';
 import {
   parseImageDocument,
@@ -61,7 +81,6 @@ import {
 } from '../lib/imageDocumentParser';
 import { parseMofaDocument } from '../lib/mofaDocumentParser';
 import { brain, CustomReaderInstruction } from '../lib/LearningBrainService';
-import { classifyDocumentWithGemini } from '../services/geminiService';
 import { scanFileForSecurityAndForgeryAsync } from '../lib/securityThreatScanner';
 import { verifyOcrPassportAgainstWatchlist } from '../lib/ocrWatchlistGuard';
 import {
@@ -104,18 +123,58 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
   const [filterType, setFilterType] = useState<'all' | 'ready' | 'pending'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<'insights' | 'review' | 'patterns'>('insights');
+  const [reviewInitialTab, setReviewInitialTab] = useState<'records' | 'rejected' | 'columns'>('records');
   const [mobilePane, setMobilePane] = useState<'files' | 'preview'>('preview');
   const [customInstructions, setCustomInstructions] = useState<CustomReaderInstruction[]>(() =>
     brain.getCustomInstructions()
   );
 
+  // Pre-analysis batch defaults & optional manual department lock
+  const [preAnalysisCategory, setPreAnalysisCategory] = useState<UnifiedImportCategory | 'auto'>(
+    defaultCategory || 'auto'
+  );
+  const [batchDefaults, setBatchDefaults] = useState<BatchImportDefaults>(() => ({
+    defaultEntryDate: getTodayIsoDate()
+  }));
+
+  useEffect(() => {
+    if (isOpen) {
+      setPreAnalysisCategory(defaultCategory || 'auto');
+      setBatchDefaults(prev => ({
+        ...prev,
+        defaultEntryDate: prev.defaultEntryDate || getTodayIsoDate()
+      }));
+    }
+  }, [isOpen, defaultCategory]);
+
   // Dialog for column mapping
   const [smartMappingOpen, setSmartMappingOpen] = useState(false);
-  const [batchDataToMap, setBatchDataToMap] = useState<any[]>([]);
+  const [batchDataToMap, setBatchDataToMap] = useState<SmartMappingFilePayload[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dropZoneRef = useRef<HTMLDivElement>(null);
   const [isDragging, setIsDragging] = useState(false);
+
+  const revokePreviewUrls = (urls?: string[]) => {
+    if (!urls) return;
+    urls.forEach(u => {
+      if (typeof u === 'string' && u.startsWith('blob:')) {
+        try {
+          URL.revokeObjectURL(u);
+        } catch {
+          // ignore
+        }
+      }
+    });
+  };
+
+  const fileListRef = useRef<InsightFileItem[]>([]);
+  fileListRef.current = fileList;
+  useEffect(() => {
+    return () => {
+      fileListRef.current.forEach(f => revokePreviewUrls(f.sourcePreviewUrls));
+    };
+  }, []);
 
   // Regex patterns for common repeating Arabic boilerplate phrases found in PDF tables/memos
   const PDF_NLP_BOILERPLATE_PATTERNS: { label: string; regex: RegExp }[] = [
@@ -354,6 +413,10 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
   ) => {
     if (!files || files.length === 0) return;
 
+    const effectiveCategory =
+      hintCategory || (preAnalysisCategory !== 'auto' ? preAnalysisCategory : defaultCategory);
+    const isLocked = Boolean(hintCategory || preAnalysisCategory !== 'auto');
+
     const newItems: InsightFileItem[] = files.map(file => {
       const ext = file.name.split('.').pop()?.toLowerCase() || '';
       let fileType: InsightFileItem['type'] = 'other';
@@ -370,7 +433,9 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
         status: immediateStart ? 'uploading' : 'staged',
         uploadProgress: 0,
         analysisProgress: 0,
-        category: hintCategory || defaultCategory
+        category: effectiveCategory,
+        categoryLocked: isLocked,
+        batchDefaults: { ...batchDefaults }
       };
     });
 
@@ -382,7 +447,7 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
     if (immediateStart) {
       triggerUploadAndSave(newItems);
     } else {
-      toast.info(`تمت إضافة ${newItems.length} ملف(ات) إلى قائمة المعاينة — يمكنك مراجعتها أو حذف أي ملف قبل بدء التحليل الشامل.`);
+      toast.info(`تمت إضافة ${newItems.length} ملف(ات) إلى قائمة المعاينة — يمكنك ضبط القسم والبيانات الافتراضية ثم بدء التحليل.`);
     }
   };
 
@@ -450,7 +515,10 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
         let detectedColumns: string[] = [];
         let textForClassification = '';
         let extractedEntities: ExtractedEntities = {};
-        let forcedCategory: UnifiedImportCategory | undefined = item.category;
+        let forcedCategory: UnifiedImportCategory | undefined =
+          preAnalysisCategory !== 'auto' ? preAnalysisCategory : item.category;
+        const isCategoryLocked =
+          preAnalysisCategory !== 'auto' || Boolean(item.categoryLocked);
         let forcedReason = '';
         let mofaRequestMeta: any = undefined;
         let seizureMeta: any = undefined;
@@ -460,34 +528,112 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
         let handoverDeclarationMeta: HandoverDeclarationMeta | undefined = undefined;
         let permitDetailsMeta: PermitDetailsMeta | undefined = undefined;
         let rejectedInvalidCount = 0;
+        let rejectedRows: RejectedImportRow[] = [];
+        let rawSheets: RawSheetData[] | undefined = undefined;
+        let activeSheetIndex = 0;
+        let headerRowIndex = 0;
+        let columnMappings: Record<string, string> | undefined = undefined;
+        let matchedProfileName: string | undefined = undefined;
+        let sourcePreviewUrls: string[] | undefined = undefined;
         let sanitizationSummary: InsightFileItem['sanitizationSummary'] = undefined;
         let isHandwrittenDoc = false;
         let appliedBrainCorrections: Array<{ from: string; to: string }> = [];
+        const effectiveDefaults: BatchImportDefaults = {
+          ...batchDefaults,
+          ...(item.batchDefaults || {}),
+          defaultEntryDate: (item.batchDefaults?.defaultEntryDate || batchDefaults.defaultEntryDate || getTodayIsoDate())
+        };
 
         if (item.type === 'excel') {
           updateFile(item.id, { analysisProgress: 20 });
-          extractedRecords = await parseExcelLocally(item.file, {
-            onProgress: p => updateFile(item.id, { analysisProgress: Math.round(20 + p * 0.45) })
-          });
-          updateFile(item.id, { analysisProgress: 65 });
+          rawSheets = await inspectRawSpreadsheet(item.file);
+          updateFile(item.id, { analysisProgress: 38 });
 
-          if (extractedRecords.length > 0) {
-            detectedColumns = Object.keys(extractedRecords[0]).filter(
-              k => !['unmappedFields', 'rawSource', 'detectedDepartment', 'detectionReason'].includes(k)
-            );
-            textForClassification = JSON.stringify(extractedRecords.slice(0, 5));
+          const primarySheet = rawSheets[0];
+          if (primarySheet && primarySheet.rawRows.length > 0) {
+            headerRowIndex = primarySheet.detectedHeaderRowIndex;
+            let activeHeaders = primarySheet.headers;
 
-            const first = extractedRecords[0];
-            if (first.detectedDepartment) {
-              const detectedCat = mapDepartmentToUnifiedCategory(first.detectedDepartment);
-              if (!forcedCategory || detectedCat !== 'traveler') {
-                forcedCategory = detectedCat;
-                forcedReason = first.detectionReason || '';
+            // Match saved import profile first
+            const profileMatch = findMatchingImportProfile(activeHeaders);
+            const matchedProfile = profileMatch?.profile || null;
+            if (matchedProfile) {
+              matchedProfileName = matchedProfile.name;
+              incrementProfileUsage(matchedProfile.id);
+              if (
+                matchedProfile.headerRowIndex >= 0 &&
+                matchedProfile.headerRowIndex < primarySheet.rawRows.length
+              ) {
+                headerRowIndex = matchedProfile.headerRowIndex;
+                activeHeaders = extractHeadersFromRow(primarySheet.rawRows, headerRowIndex);
               }
             }
 
-            extractedEntities = buildKeyEntitiesFromRecord(first);
+            const autoPlan = buildAutoColumnMapping(
+              activeHeaders,
+              primarySheet.rawRows,
+              headerRowIndex,
+              matchedProfile
+            );
+            columnMappings = autoPlan.columnMappings;
+            const targetCat: UnifiedImportCategory | undefined = isCategoryLocked && forcedCategory
+              ? forcedCategory
+              : matchedProfile?.category;
+
+            if (!isCategoryLocked && matchedProfile?.category) {
+              forcedCategory = matchedProfile.category;
+            }
+
+            const mappedRes = await applyHeaderRowAndMapping({
+              sheet: primarySheet,
+              headerRowIndex,
+              columnMappings,
+              targetCategory: targetCat,
+              sourceFileName: item.name,
+              batchDefaults: effectiveDefaults,
+              onProgress: p => updateFile(item.id, { analysisProgress: Math.round(40 + p * 0.25) })
+            });
+
+            extractedRecords = mappedRes.validRecords;
+            rejectedRows = mappedRes.rejectedRows;
+            rejectedInvalidCount = rejectedRows.length;
+            detectedColumns = activeHeaders;
+            if (!isCategoryLocked && mappedRes.detectedCategory) {
+              forcedCategory = mappedRes.detectedCategory;
+              forcedReason = mappedRes.detectionReason || '';
+            }
+            if (extractedRecords.length > 0) {
+              textForClassification = JSON.stringify(extractedRecords.slice(0, 5));
+              extractedEntities = buildKeyEntitiesFromRecord(extractedRecords[0]);
+            } else {
+              textForClassification = `${item.name} ${activeHeaders.join(' ')}`;
+              forcedReason =
+                rejectedRows.length > 0
+                  ? `تم استبعاد ${rejectedRows.length} صفاً — اضغط "مراجعة المستبعدات" أو "ضبط صف العناوين والأعمدة".`
+                  : 'لم يتم العثور على صفوف صالحة تحت صف العناوين المحدد — استخدم "مطابقة الأعمدة" لاختيار صف العناوين الصحيح.';
+            }
+          } else {
+            // Fallback to legacy excel parser only if raw inspection returned zero rows
+            extractedRecords = await parseExcelLocally(item.file, {
+              onProgress: p => updateFile(item.id, { analysisProgress: Math.round(20 + p * 0.45) })
+            });
+            if (extractedRecords.length > 0) {
+              detectedColumns = Object.keys(extractedRecords[0]).filter(
+                k => !['unmappedFields', 'rawSource', 'detectedDepartment', 'detectionReason'].includes(k)
+              );
+              textForClassification = JSON.stringify(extractedRecords.slice(0, 5));
+              const first = extractedRecords[0];
+              if (!isCategoryLocked && first.detectedDepartment) {
+                const detectedCat = mapDepartmentToUnifiedCategory(first.detectedDepartment);
+                if (!forcedCategory || detectedCat !== 'traveler') {
+                  forcedCategory = detectedCat;
+                  forcedReason = first.detectionReason || '';
+                }
+              }
+              extractedEntities = buildKeyEntitiesFromRecord(first);
+            }
           }
+          updateFile(item.id, { analysisProgress: 65 });
         } else if (item.type === 'pdf') {
           updateFile(item.id, { analysisProgress: 25 });
           const pdfBuffer = await item.file.arrayBuffer();
@@ -558,8 +704,13 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
                 .join(' | ')
             }));
           } else {
-            extractedRecords = await parsePdfLocally(item.file);
-            if (extractedRecords.length > 0 && extractedRecords[0].detectedDepartment) {
+            const pdfDetailed = await parsePdfWithDetails(item.file);
+            extractedRecords = pdfDetailed.records;
+            if (pdfDetailed.rejectedRows.length > 0) {
+              rejectedRows.push(...pdfDetailed.rejectedRows);
+              rejectedInvalidCount += pdfDetailed.rejectedRows.length;
+            }
+            if (!isCategoryLocked && extractedRecords.length > 0 && extractedRecords[0].detectedDepartment) {
               forcedCategory = mapDepartmentToUnifiedCategory(extractedRecords[0].detectedDepartment);
               forcedReason = extractedRecords[0].detectionReason || '';
             }
@@ -581,6 +732,9 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
                 analysisProgress: Math.min(68, Math.round(42 + (p / Math.max(1, totalPages)) * 26))
               });
             });
+            if (pageImages.length > 0) {
+              sourcePreviewUrls = pageImages.slice(0, 5).map(imgFile => URL.createObjectURL(imgFile));
+            }
             const pageResults: ImageExtractionResult[] = [];
             for (const pageImg of pageImages) {
               try {
@@ -679,6 +833,11 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
           }
         } else if (item.type === 'image') {
           updateFile(item.id, { analysisProgress: 30 });
+          try {
+            sourcePreviewUrls = [URL.createObjectURL(item.file)];
+          } catch {
+            // fallback if createObjectURL unavailable
+          }
           const imgResult = await parseImageDocument(item.file);
           updateFile(item.id, { analysisProgress: 65 });
 
@@ -871,37 +1030,53 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
           forcedCategory
         );
 
-        let category: UnifiedImportCategory =
+        const category: UnifiedImportCategory =
           forcedCategory || (analysisInsight.primaryCategory as UnifiedImportCategory) || 'traveler';
-        let moduleName = mapCategoryToLabel(category);
-        let reason = forcedReason || analysisInsight.executiveSummary;
+        const moduleName = mapCategoryToLabel(category);
+        const reason = forcedReason || analysisInsight.executiveSummary;
 
-        if (!forcedCategory && typeof navigator !== 'undefined' && navigator.onLine) {
-          try {
-            const geminiResult = await classifyDocumentWithGemini(textForClassification, item.name);
-            if (geminiResult && geminiResult.category) {
-              category = mapDepartmentToUnifiedCategory(geminiResult.category);
-              moduleName = mapCategoryToLabel(category);
-              reason = geminiResult.summary || reason;
+        // Apply batchDefaults & department-aware validation (collect failed rows cleanly rather than dropping silently)
+        if (extractedRecords.length > 0) {
+          extractedRecords = extractedRecords.map(r => {
+            const entryDateVal = r.entryDate || effectiveDefaults.defaultEntryDate || getTodayIsoDate();
+            return {
+              ...r,
+              center: r.center || effectiveDefaults.defaultPort || undefined,
+              agency: r.agency || effectiveDefaults.defaultAgency || undefined,
+              country: r.country || r.nationality || effectiveDefaults.defaultCountry || 'اليمن',
+              entryDate: entryDateVal,
+              dataEntryDate: r.dataEntryDate || entryDateVal,
+              sourceFileName: r.sourceFileName || item.name,
+              sponsorName: r.sponsorName || effectiveDefaults.defaultSponsorName || undefined
+            };
+          });
+
+          const deptCat = category as DepartmentValidationCategory;
+          const passed: any[] = [];
+          extractedRecords.forEach((rec, rIdx) => {
+            const gate = validateRecordForDepartment(rec, deptCat);
+            if (gate.isValid) {
+              passed.push({
+                ...rec,
+                fullName: gate.fullName || rec.fullName,
+                idNumber: gate.idNumber || rec.idNumber || ''
+              });
+            } else {
+              rejectedRows.push({
+                id: `gate-${item.id}-${rIdx}`,
+                rowIndex: rIdx + 1,
+                reasons: gate.reasons,
+                rawCells: {
+                  'الاسم المستخرج': String(rec.fullName || rec.firstName || '—'),
+                  'الوثيقة': String(rec.idNumber || '—'),
+                  'الجهة': String(rec.agency || rec.destination || '—')
+                },
+                partialRecord: rec
+              });
             }
-          } catch {
-            // Keep local brain result cleanly offline
-          }
-        }
-
-        // Enforce strict person gate on all person-record modules before finalizing preview
-        const personCategories: UnifiedImportCategory[] = [
-          'traveler',
-          'foreigner',
-          'seizure',
-          'migrant',
-          'refugee',
-          'visa'
-        ];
-        if (extractedRecords.length > 0 && personCategories.includes(category)) {
-          const beforeCount = extractedRecords.length;
-          extractedRecords = extractedRecords.filter(r => isStrictValidPersonRecord(r).isValid);
-          rejectedInvalidCount += Math.max(0, beforeCount - extractedRecords.length);
+          });
+          extractedRecords = passed;
+          rejectedInvalidCount = Math.max(rejectedInvalidCount, rejectedRows.length);
           extractedEntities = extractedRecords[0] ? buildKeyEntitiesFromRecord(extractedRecords[0]) : {};
         }
 
@@ -920,6 +1095,7 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
           samples: extractedRecords.slice(0, 5),
           keyEntities: extractedEntities,
           category,
+          categoryLocked: isCategoryLocked,
           suggestedModule: moduleName,
           confidence: Math.max(analysisInsight.confidence || 90, 92),
           reason,
@@ -932,7 +1108,15 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
           memoData: memoDataMeta,
           handoverDeclaration: handoverDeclarationMeta,
           permitDetails: permitDetailsMeta,
-          rejectedInvalidCount: rejectedInvalidCount > 0 ? rejectedInvalidCount : undefined,
+          rejectedInvalidCount: rejectedRows.length > 0 ? rejectedRows.length : (rejectedInvalidCount > 0 ? rejectedInvalidCount : undefined),
+          rejectedRows: rejectedRows.length > 0 ? rejectedRows : undefined,
+          rawSheets,
+          activeSheetIndex,
+          headerRowIndex,
+          columnMappings,
+          batchDefaults: effectiveDefaults,
+          matchedProfileName,
+          sourcePreviewUrls,
           sanitizationSummary,
           isHandwritten: isHandwrittenDoc,
           appliedBrainCorrections: appliedBrainCorrections.length > 0 ? appliedBrainCorrections : undefined
@@ -964,6 +1148,8 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
   const handleRemoveFile = (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
     setFileList(prev => {
+      const target = prev.find(f => f.id === id);
+      if (target) revokePreviewUrls(target.sourcePreviewUrls);
       const filtered = prev.filter(f => f.id !== id);
       if (selectedFileId === id) {
         setSelectedFileId(filtered.length > 0 ? filtered[0].id : null);
@@ -1221,116 +1407,173 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
       return;
     }
 
-    const payload = readyItems.map(item => ({
+    const payload: SmartMappingFilePayload[] = readyItems.map(item => ({
+      fileId: item.id,
       fileName: item.name,
       fileType: item.type === 'excel' ? 'excel' : 'pdf',
       columns: item.columns || [],
       sampleRows: item.samples || [],
       records: item.records || [],
       category: item.category,
-      mofaRequest: item.mofaRequest,
-      seizureMeta: item.seizureMeta,
-      visaDetails: item.visaDetails,
-      agencyReceipt: item.agencyReceipt,
-      memoData: item.memoData,
-      handoverDeclaration: item.handoverDeclaration,
-      permitDetails: item.permitDetails
+      rawSheets: item.rawSheets,
+      activeSheetIndex: item.activeSheetIndex ?? 0,
+      headerRowIndex: item.headerRowIndex ?? 0,
+      columnMappings: item.columnMappings,
+      batchDefaults: item.batchDefaults || batchDefaults
     }));
 
     setBatchDataToMap(payload);
     setSmartMappingOpen(true);
   };
 
-  // Confirm mapping from SmartMappingDialog & distribute to each selected module
+  // Apply updated sheet / headerRow / column mappings & batch defaults directly onto ready/rejected preview lists
   const handleConfirmMapping = async (
-    allMappings: Record<string, Record<string, string>>,
-    targetModules: Record<string, string>,
-    _headerStartRow: number
+    decisions: Record<string, SmartMappingFileDecision>
   ) => {
     setIsDistributing(true);
-    let totalAdded = 0;
-    let totalUpdated = 0;
-    let totalSkippedInvalid = 0;
-    let totalLinkedAgencies = 0;
-    const allHits: WatchlistHit[] = [];
+    let totalValid = 0;
+    let totalRejected = 0;
 
     try {
       for (const fileData of batchDataToMap) {
-        const records = fileData.records || [];
-        const mapping = allMappings[fileData.fileName] || {};
-        const targetModuleLabel = targetModules[fileData.fileName] || 'المسافرين';
-        const targetCat = mapDepartmentToUnifiedCategory(targetModuleLabel);
-        brain.learnFileClassification(fileData.fileName, fileData.columns || [], targetCat);
+        const decision = decisions[fileData.fileName];
+        if (!decision) continue;
 
-        const mappedRows: any[] = [];
-        for (let i = 0; i < records.length; i++) {
-          const row = records[i];
-          const mappedData: any = { ...row };
-          Object.entries(mapping).forEach(([col, field]) => {
-            if (field !== 'ignore' && row[col] !== undefined) {
+        const targetItem = fileList.find(f => (fileData.fileId ? f.id === fileData.fileId : f.name === fileData.fileName));
+        if (!targetItem) continue;
+
+        const targetCat = decision.category || 'traveler';
+        const targetLabel = mapCategoryToLabel(targetCat);
+        const rawSheets = targetItem.rawSheets;
+
+        if (rawSheets && rawSheets.length > 0) {
+          const sheet = rawSheets[decision.activeSheetIndex] || rawSheets[0];
+          const realHeaders = extractHeadersFromRow(sheet.rawRows, decision.headerRowIndex);
+          brain.learnFileClassification(targetItem.name, realHeaders, targetCat);
+
+          const applied = await applyHeaderRowAndMapping({
+            sheet,
+            headerRowIndex: decision.headerRowIndex,
+            columnMappings: decision.columnMappings,
+            targetCategory: targetCat,
+            sourceFileName: targetItem.name,
+            batchDefaults: decision.batchDefaults
+          });
+
+          totalValid += applied.validRecords.length;
+          totalRejected += applied.rejectedRows.length;
+
+          updateFile(targetItem.id, {
+            activeSheetIndex: decision.activeSheetIndex,
+            headerRowIndex: decision.headerRowIndex,
+            columnMappings: decision.columnMappings,
+            batchDefaults: decision.batchDefaults,
+            columns: realHeaders,
+            records: applied.validRecords,
+            originalRecords: applied.validRecords.map(r => ({ ...r })),
+            recordsCount: applied.validRecords.length,
+            samples: applied.validRecords.slice(0, 5),
+            keyEntities: applied.validRecords[0]
+              ? buildKeyEntitiesFromRecord(applied.validRecords[0])
+              : {},
+            rejectedRows: applied.rejectedRows,
+            rejectedInvalidCount: applied.rejectedRows.length,
+            category: targetCat,
+            categoryLocked: true,
+            suggestedModule: targetLabel,
+            reason: `تم تحديث المطابقة (ورقة "${sheet.sheetName}" · صف العناوين #${decision.headerRowIndex + 1}) وتطبيق الإعدادات.`
+          });
+        } else {
+          // Re-map non-Excel extracted records (PDF / Image)
+          const sourceRecords = targetItem.originalRecords || targetItem.records || [];
+          const nextValid: any[] = [];
+          const nextRejected: RejectedImportRow[] = [];
+
+          for (let i = 0; i < sourceRecords.length; i++) {
+            const row = sourceRecords[i];
+            const mappedData: any = { ...row };
+            const ignoredUnmapped: Record<string, string> = { ...(row.unmappedFields || {}) };
+            Object.entries(decision.columnMappings).forEach(([col, field]) => {
               const rawVal = row[col];
-              if (field === 'exitDate' || field === 'receiveDate' || field === 'issueDate' || field === 'expiryDate' || field === 'birthDate') {
+              if (rawVal === undefined || rawVal === null || String(rawVal).trim() === '') return;
+              if (field === 'ignore' || field === 'additionalInfo_auto') {
+                ignoredUnmapped[col] = cleanArabicText(String(rawVal));
+                return;
+              }
+              if (['exitDate', 'receiveDate', 'issueDate', 'expiryDate', 'birthDate', 'entryDate'].includes(field)) {
                 mappedData[field] = formatParsedDate(rawVal);
-              } else if (field === 'serialNumber' || field === 'idNumber' || field === 'phone') {
-                mappedData[field] = String(rawVal).trim().replace(/\.0$/, '');
               } else {
                 mappedData[field] = typeof rawVal === 'string' ? cleanArabicText(rawVal) : rawVal;
               }
-            }
-          });
-          if (mappedData.exitDate && !mappedData.receiveDate) {
-            mappedData.receiveDate = mappedData.exitDate;
-          } else if (mappedData.receiveDate && !mappedData.exitDate) {
-            mappedData.exitDate = mappedData.receiveDate;
-          }
-          if (mappedData.fullName) {
-            const brainCorrected = brain.applyLearnedHandwritingCorrections(
-              String(mappedData.fullName),
-              'fullName'
-            ).text;
-            const validated = extractAndValidatePersonName(brainCorrected, { allowEnglish: true });
-            const cleanedFull = validated.fullName;
-            const parts = splitFullNameParts(cleanedFull);
-            mappedData.fullName = cleanedFull;
-            mappedData.firstName = parts.firstName;
-            mappedData.secondName = parts.secondName;
-            mappedData.thirdName = parts.thirdName;
-            mappedData.fourthName = parts.fourthName;
-            mappedData.lastName = parts.lastName;
-            if (validated.extractedEmbeddedId && !mappedData.idNumber) {
-              mappedData.idNumber = validated.extractedEmbeddedId;
-            }
-          }
-          mappedRows.push(mappedData);
-          if (i > 0 && i % 400 === 0) {
-            await new Promise<void>(r => setTimeout(r, 0));
-          }
-        }
+            });
 
-        const res = await distributeRecordsToModuleAsync(targetCat, mappedRows, fileData.fileName, {
-          mofaRequest: fileData.mofaRequest,
-          seizureMeta: fileData.seizureMeta,
-          visaDetails: fileData.visaDetails,
-          agencyReceipt: fileData.agencyReceipt,
-          memoData: fileData.memoData,
-          handoverDeclaration: fileData.handoverDeclaration,
-          permitDetails: fileData.permitDetails
-        });
-        totalAdded += res.added;
-        totalUpdated += res.updated;
-        totalSkippedInvalid += res.skippedInvalid || 0;
-        totalLinkedAgencies += res.linkedAgenciesCount || 0;
-        allHits.push(...res.watchlistHits);
+            if (decision.batchDefaults.defaultPort && !mappedData.center) {
+              mappedData.center = decision.batchDefaults.defaultPort;
+            }
+            if (decision.batchDefaults.defaultAgency && !mappedData.agency) {
+              mappedData.agency = decision.batchDefaults.defaultAgency;
+            }
+            if (decision.batchDefaults.defaultCountry && (!mappedData.country || mappedData.country === 'اليمن')) {
+              mappedData.country = decision.batchDefaults.defaultCountry;
+            }
+            if (decision.batchDefaults.defaultSponsorName && !mappedData.sponsorName) {
+              mappedData.sponsorName = decision.batchDefaults.defaultSponsorName;
+            }
+            const recEntryDate = decision.batchDefaults.defaultEntryDate || mappedData.entryDate || getTodayIsoDate();
+            mappedData.entryDate = recEntryDate;
+            mappedData.dataEntryDate = recEntryDate;
+            mappedData.sourceFileName = mappedData.sourceFileName || targetItem.name;
+            if (Object.keys(ignoredUnmapped).length > 0) {
+              mappedData.unmappedFields = ignoredUnmapped;
+            }
+            mappedData.additionalInfo = composeEnrichedAdditionalInfo({
+              existingInfo: mappedData.additionalInfo || mappedData.notes,
+              unmappedFields: mappedData.unmappedFields,
+              sourceFileName: mappedData.sourceFileName,
+              entryDate: recEntryDate
+            });
+
+            const check = validateRecordForDepartment(mappedData, targetCat as DepartmentValidationCategory);
+            if (check.isValid) {
+              nextValid.push({ ...mappedData, fullName: check.fullName || mappedData.fullName, idNumber: check.idNumber || mappedData.idNumber || '' });
+            } else {
+              nextRejected.push({
+                id: `remap-rej-${targetItem.id}-${i}`,
+                rowIndex: i + 1,
+                reasons: check.reasons,
+                rawCells: { 'الاسم': String(mappedData.fullName || ''), 'الوثيقة': String(mappedData.idNumber || '') },
+                partialRecord: mappedData
+              });
+            }
+          }
+
+          totalValid += nextValid.length;
+          totalRejected += nextRejected.length;
+
+          updateFile(targetItem.id, {
+            columnMappings: decision.columnMappings,
+            batchDefaults: decision.batchDefaults,
+            records: nextValid,
+            recordsCount: nextValid.length,
+            samples: nextValid.slice(0, 5),
+            keyEntities: nextValid[0] ? buildKeyEntitiesFromRecord(nextValid[0]) : {},
+            rejectedRows: nextRejected,
+            rejectedInvalidCount: nextRejected.length,
+            category: targetCat,
+            categoryLocked: true,
+            suggestedModule: targetLabel
+          });
+        }
       }
 
-      notifyWatchlistHits(allHits);
-      toast.success(
-        `تم إتمام الاستيراد والمطابقة الشاملة: ${totalAdded} جديد، ${totalUpdated} دمج وتحديث${totalLinkedAgencies > 0 ? `، وربط ${totalLinkedAgencies} وكالة سفر` : ''}${totalSkippedInvalid > 0 ? `، واستبعاد ${totalSkippedInvalid} صف غير مكتمل` : ''}.`
-      );
       setSmartMappingOpen(false);
-      onClose();
+      setViewMode('review');
+      setReviewInitialTab(totalValid === 0 && totalRejected > 0 ? 'rejected' : 'records');
+      toast.success(
+        `تم تحديث المطابقة بنجاح: ${totalValid} سجل جاهز للحفظ${totalRejected > 0 ? ` و ${totalRejected} صف مستبعد للمراجعة` : ''}.`
+      );
     } catch (err: any) {
-      toast.error(err?.message || 'حدث خطأ أثناء تأكيد المطابقة والحفظ');
+      toast.error(err?.message || 'حدث خطأ أثناء تطبيق المطابقة الجديدة');
     } finally {
       setIsDistributing(false);
     }
@@ -1549,7 +1792,7 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
             </Button>
           </div>
         ) : stagedFiles.length === fileList.length && !isUploadingAndSaving && !isAnalyzingActive ? (
-          // Dedicated Pre-Analysis Staging Screen using FilePreviewList
+          // Dedicated Pre-Analysis Staging Screen: Batch Configuration Defaults + FilePreviewList
           <div
             ref={dropZoneRef}
             onDragOver={handleDragOver}
@@ -1557,12 +1800,80 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
             onDrop={handleDrop}
             className="p-3.5 sm:p-6 bg-slate-50/60 dark:bg-slate-900/50 space-y-4"
           >
+            {/* Pre-Analysis Batch Defaults & Target Module Lock */}
+            <div className="p-3.5 sm:p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-3 shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-black text-slate-800 dark:text-slate-100">
+                  تهيئة الدفعة والقيم الافتراضية قبل بدء التحليل (اختياري)
+                </div>
+                <span className="text-[11px] text-slate-500">
+                  تُطبّق هذه القيم فقط على الحقول الفارغة دون استبدال البيانات الموجودة بالملف
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-500">توجيه القسم للدفعة</label>
+                  <select
+                    value={preAnalysisCategory}
+                    onChange={e => setPreAnalysisCategory(e.target.value as UnifiedImportCategory | 'auto')}
+                    className="w-full h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold outline-none focus:border-primary"
+                  >
+                    <option value="auto">كشف تلقائي حسب محتوى كل ملف</option>
+                    {Object.entries(CATEGORY_LABELS).map(([k, label]) => (
+                      <option key={k} value={k}>تثبيت يدوي: {label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-500">المنفذ / المركز الافتراضي</label>
+                  <input
+                    type="text"
+                    value={batchDefaults.defaultPort || ''}
+                    onChange={e => setBatchDefaults(p => ({ ...p, defaultPort: e.target.value }))}
+                    placeholder="مثال: منفذ الوديعة"
+                    className="w-full h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs outline-none focus:border-primary"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-500">الوكالة / الجهة الافتراضية</label>
+                  <input
+                    type="text"
+                    value={batchDefaults.defaultAgency || ''}
+                    onChange={e => setBatchDefaults(p => ({ ...p, defaultAgency: e.target.value }))}
+                    placeholder="اسم الوكالة أو المنظمة..."
+                    className="w-full h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs outline-none focus:border-primary"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-500">الكفيل / الضامن الافتراضي</label>
+                  <input
+                    type="text"
+                    value={batchDefaults.defaultSponsorName || ''}
+                    onChange={e => setBatchDefaults(p => ({ ...p, defaultSponsorName: e.target.value }))}
+                    placeholder="اسم الكفيل..."
+                    className="w-full h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs outline-none focus:border-primary"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-500">تاريخ الإدخال</label>
+                  <input
+                    type="date"
+                    value={batchDefaults.defaultEntryDate || getTodayIsoDate()}
+                    onChange={e => setBatchDefaults(p => ({ ...p, defaultEntryDate: e.target.value }))}
+                    className="w-full h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono outline-none focus:border-primary"
+                  />
+                </div>
+              </div>
+            </div>
+
             <FilePreviewList
               files={stagedFiles}
               selectedFileId={selectedFileId}
               onSelectFile={id => setSelectedFileId(id)}
               onRemoveFile={id => {
                 setFileList(prev => {
+                  const target = prev.find(f => f.id === id);
+                  if (target) revokePreviewUrls(target.sourcePreviewUrls);
                   const next = prev.filter(f => f.id !== id);
                   if (selectedFileId === id) {
                     setSelectedFileId(next.length > 0 ? next[0].id : null);
@@ -1571,6 +1882,7 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
                 });
               }}
               onClearAll={() => {
+                fileList.forEach(f => revokePreviewUrls(f.sourcePreviewUrls));
                 setFileList([]);
                 setSelectedFileId(null);
               }}
@@ -1899,8 +2211,9 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
                   selectedFile={selectedFile}
                   onUpdateCategory={handleUpdateCategory}
                   onOpenSmartMapping={file => handleOpenSmartMapping(file)}
-                  onOpenReviewStage={file => {
+                  onOpenReviewStage={(file, targetTab) => {
                     setSelectedFileId(file.id);
+                    setReviewInitialTab(targetTab === 'rejected' ? 'rejected' : targetTab === 'columns' ? 'columns' : 'records');
                     setViewMode('review');
                     setMobilePane('preview');
                   }}
@@ -1914,10 +2227,12 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
               ) : viewMode === 'review' ? (
                 <ImportPreviewReviewPane
                   selectedFile={selectedFile}
+                  initialTab={reviewInitialTab}
                   onUpdateRecords={handleUpdateFileRecords}
                   onCleanCustomPhrase={handleCleanCustomPhrase}
                   onApproveAndSaveFile={handleInstantImport}
                   onBackToInsights={() => setViewMode('insights')}
+                  onOpenSmartMapping={file => handleOpenSmartMapping(file)}
                   isSaving={isDistributing}
                 />
               ) : (
@@ -2023,7 +2338,7 @@ export const CentralImportCenter: React.FC<CentralImportCenterProps> = ({
         isOpen={smartMappingOpen}
         onClose={() => setSmartMappingOpen(false)}
         filesData={batchDataToMap}
-        onConfirmImport={handleConfirmMapping}
+        onConfirmDecisions={handleConfirmMapping}
       />
     </div>
   );

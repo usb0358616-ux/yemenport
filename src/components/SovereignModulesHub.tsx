@@ -66,7 +66,7 @@ import {
 import { VoiceDictationButton } from '@/components/VoiceDictationButton';
 import { MapsGroundingModal } from '@/components/MapsGroundingPanel';
 import { UnifiedCommonFieldsSection } from '@/components/UnifiedCommonFieldsSection';
-import { syncUnifiedCommonFields } from '@/lib/unifiedRecordFields';
+import { syncUnifiedCommonFields, getTodayIsoDate } from '@/lib/unifiedRecordFields';
 import {
   PassportSeizure,
   UndocumentedMigrant,
@@ -282,6 +282,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
     seizurePort: 'مطار صنعاء الدولي',
     officerInCharge: currentUser?.name || localStorage.getItem('config_default_officer') || 'ضابط المناوبة بالمنفذ',
     reason: '',
+    entryDate: getTodayIsoDate(),
     status: 'جديد',
     referredTo: 'فرع استخبارات الشرطة'
   });
@@ -294,7 +295,8 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
     gender: 'ذكر',
     approximateAge: 25,
     medicalCheckStatus: 'سليم',
-    shelterCenter: 'مركز إيواء عمران'
+    shelterCenter: 'مركز إيواء عمران',
+    entryDate: getTodayIsoDate()
   });
 
   const [permitForm, setPermitForm] = useState<Partial<InternalMovementPermit>>({
@@ -304,7 +306,8 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
     delegationHead: '',
     passportNumber: '',
     passengersCount: 4,
-    securityEscortNeeded: true
+    securityEscortNeeded: true,
+    entryDate: getTodayIsoDate()
   });
 
   const [corrForm, setCorrForm] = useState<Partial<OfficialCorrespondence>>({
@@ -315,7 +318,8 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
     introClause: 'نفيدكم علماً بأنه تم ضبط حالة اشتباه تتطلب المباينة الجنائية.',
     actionRequired: 'وعليه نرجو التكرم بالتوجيه بالتحري وموافاتنا برأيكم الأمني.',
     signatoryTitle: 'مدير عام المنافذ والرقابة الحدودية',
-    signatoryName: currentUser?.name || localStorage.getItem('config_director_name') || 'مدير عام المنافذ والرقابة الحدودية'
+    signatoryName: currentUser?.name || localStorage.getItem('config_director_name') || 'مدير عام المنافذ والرقابة الحدودية',
+    entryDate: getTodayIsoDate()
   });
 
   const [refugeeForm, setRefugeeForm] = useState<Partial<RefugeeRecord>>({
@@ -327,7 +331,8 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
     permitStatus: 'ساري',
     permitExpiryDate: new Date(Date.now() + 365 * 86400000).toISOString().split('T')[0],
     residentialAddress: 'أمانة العاصمة - صنعاء',
-    phone: ''
+    phone: '',
+    entryDate: getTodayIsoDate()
   });
 
   const [foreignerForm, setForeignerForm] = useState<Partial<ForeignerResident>>({
@@ -337,6 +342,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
     employer: '',
     profession: '',
     entryPort: 'مطار صنعاء الدولي',
+    dataEntryDate: getTodayIsoDate(),
     residenceExpiryDate: new Date(Date.now() + 365 * 86400000).toISOString().split('T')[0],
     medicalExamResult: 'لائق طبياً',
     reEntryVisaStatus: 'سارية',
@@ -353,6 +359,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
     targetDaysSla: 20,
     status: 'جديد',
     investigatingOfficer: currentUser?.name || localStorage.getItem('config_vetting_officer') || 'ضابط المباينة والتحقيق',
+    entryDate: getTodayIsoDate(),
     notes: ''
   });
 
@@ -365,7 +372,8 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
     securityClearanceStatus: 'معتمد وساري',
     governorate: 'صنعاء',
     address: '',
-    phone: ''
+    phone: '',
+    entryDate: getTodayIsoDate()
   });
 
   // Draft auto-save effects for active modals
@@ -486,6 +494,11 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
             nationalId: seizureForm.nationalId || '',
             phone: seizureForm.phone || '',
             governorate: seizureForm.governorate || '',
+            entryDate: seizureForm.entryDate || today,
+            sponsorName: seizureForm.sponsorName || '',
+            sponsorPhone: seizureForm.sponsorPhone || '',
+            sponsorNationalId: seizureForm.sponsorNationalId || '',
+            sponsorAddress: seizureForm.sponsorAddress || '',
             notes: seizureForm.notes || '',
             createdAt: now,
             updatedAt: now
@@ -495,7 +508,8 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
             docNumberKey: 'passportNumber',
             portKey: 'seizurePort',
             officerKey: 'officerInCharge'
-          }
+          },
+          { enrichAdditionalInfo: true }
         )
       );
       const updated = [...batchRecords, ...seizures];
@@ -532,6 +546,11 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
         nationalId: seizureForm.nationalId || '',
         phone: seizureForm.phone || '',
         governorate: seizureForm.governorate || '',
+        entryDate: seizureForm.entryDate || today,
+        sponsorName: seizureForm.sponsorName || '',
+        sponsorPhone: seizureForm.sponsorPhone || '',
+        sponsorNationalId: seizureForm.sponsorNationalId || '',
+        sponsorAddress: seizureForm.sponsorAddress || '',
         notes: seizureForm.notes || '',
         createdAt: now,
         updatedAt: now
@@ -541,7 +560,8 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
         docNumberKey: 'passportNumber',
         portKey: 'seizurePort',
         officerKey: 'officerInCharge'
-      }
+      },
+      { enrichAdditionalInfo: true }
     );
     const updated = [newRecord, ...seizures];
     setSeizures(updated);
@@ -565,31 +585,37 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
       toast({ title: 'خطأ', description: 'الاسم الكامل مطلوب', variant: 'destructive' });
       return;
     }
-    const newRecord: UndocumentedMigrant = syncUnifiedCommonFields({
-      id: generateId(),
-      fileNumber: `هجرة-2026-00${migrants.length + 91}`,
-      fullName: migrantForm.fullName || '',
-      nationality: migrantForm.nationality || 'إثيوبيا',
-      countryOfOrigin: migrantForm.countryOfOrigin || 'إثيوبيا',
-      infiltrationPoint: migrantForm.infiltrationPoint || 'ساحل ذباب',
-      apprehensionDate: new Date().toISOString().split('T')[0],
-      apprehensionPlace: migrantForm.infiltrationPoint || 'القطاع الساحلي الغربي',
-      gender: (migrantForm.gender as any) || 'ذكر',
-      approximateAge: Number(migrantForm.approximateAge) || 25,
-      medicalCheckStatus: (migrantForm.medicalCheckStatus as any) || 'سليم',
-      fingerprintRegistered: true,
-      shelterCenter: migrantForm.shelterCenter || 'مركز إيواء عمران',
-      deportationStatus: 'قيد الإيواء والتحقيق',
-      passportOrIdNumber: migrantForm.passportOrIdNumber || '',
-      nationalId: migrantForm.nationalId || '',
-      phone: migrantForm.phone || '',
-      governorate: migrantForm.governorate || '',
-      portName: migrantForm.portName || migrantForm.infiltrationPoint || '',
-      investigatingOfficer: migrantForm.investigatingOfficer || currentUser?.name || 'ضابط المناوبة',
-      notes: migrantForm.notes || '',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    });
+    const newRecord: UndocumentedMigrant = syncUnifiedCommonFields(
+      {
+        ...migrantForm,
+        id: generateId(),
+        fileNumber: `هجرة-2026-00${migrants.length + 91}`,
+        fullName: migrantForm.fullName || '',
+        nationality: migrantForm.nationality || 'إثيوبيا',
+        countryOfOrigin: migrantForm.countryOfOrigin || 'إثيوبيا',
+        infiltrationPoint: migrantForm.infiltrationPoint || 'ساحل ذباب',
+        apprehensionDate: new Date().toISOString().split('T')[0],
+        apprehensionPlace: migrantForm.infiltrationPoint || 'القطاع الساحلي الغربي',
+        gender: (migrantForm.gender as any) || 'ذكر',
+        approximateAge: Number(migrantForm.approximateAge) || 25,
+        medicalCheckStatus: (migrantForm.medicalCheckStatus as any) || 'سليم',
+        fingerprintRegistered: true,
+        shelterCenter: migrantForm.shelterCenter || 'مركز إيواء عمران',
+        deportationStatus: 'قيد الإيواء والتحقيق',
+        passportOrIdNumber: migrantForm.passportOrIdNumber || '',
+        nationalId: migrantForm.nationalId || '',
+        phone: migrantForm.phone || '',
+        governorate: migrantForm.governorate || '',
+        portName: migrantForm.portName || migrantForm.infiltrationPoint || '',
+        investigatingOfficer: migrantForm.investigatingOfficer || currentUser?.name || 'ضابط المناوبة',
+        entryDate: migrantForm.entryDate || getTodayIsoDate(),
+        notes: migrantForm.notes || '',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      },
+      {},
+      { enrichAdditionalInfo: true }
+    );
     const updated = [newRecord, ...migrants];
     setMigrants(updated);
     saveMigrants(updated);
@@ -614,6 +640,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
     const code = `تصريح-أمني-2026-00${permits.length + 46}`;
     const newRecord: InternalMovementPermit = syncUnifiedCommonFields(
       {
+        ...permitForm,
         id: generateId(),
         permitCode: code,
         delegationName: permitForm.delegationName || '',
@@ -638,6 +665,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
         governorate: permitForm.governorate || '',
         portName: permitForm.portName || '',
         investigatingOfficer: permitForm.investigatingOfficer || currentUser?.name || 'مدير عام العمليات',
+        entryDate: permitForm.entryDate || getTodayIsoDate(),
         notes: permitForm.notes || '',
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
@@ -646,7 +674,8 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
         nameKey: 'delegationHead',
         docNumberKey: 'passportNumber',
         officerKey: 'approvedBy'
-      }
+      },
+      { enrichAdditionalInfo: true }
     );
     const updated = [newRecord, ...permits];
     setPermits(updated);
@@ -667,6 +696,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
     const inOut = `ص-2026-00${correspondences.length + 43}`;
     const newRecord: OfficialCorrespondence = syncUnifiedCommonFields(
       {
+        ...corrForm,
         id: generateId(),
         incomingOutgoingNumber: inOut,
         letterType: (corrForm.letterType as any) || 'طلب تحري أمني',
@@ -690,11 +720,13 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
         phone: corrForm.phone || '',
         governorate: corrForm.governorate || '',
         portName: corrForm.portName || '',
+        entryDate: corrForm.entryDate || getTodayIsoDate(),
         notes: corrForm.notes || '',
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
       },
-      { officerKey: 'signatoryName' }
+      { officerKey: 'signatoryName' },
+      { enrichAdditionalInfo: true }
     );
     const updated = [newRecord, ...correspondences];
     setCorrespondences(updated);
@@ -712,6 +744,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
     const permitNo = `تصريح-لجوء-2026-0${refugees.length + 13}`;
     const newRecord: RefugeeRecord = syncUnifiedCommonFields(
       {
+        ...refugeeForm,
         id: generateId(),
         unhcrNumber: refugeeForm.unhcrNumber || '',
         temporaryPermitNumber: permitNo,
@@ -729,11 +762,13 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
         nationalId: refugeeForm.nationalId || '',
         governorate: refugeeForm.governorate || '',
         portName: refugeeForm.portName || '',
+        entryDate: refugeeForm.entryDate || getTodayIsoDate(),
         notes: refugeeForm.notes || '',
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
       },
-      { docNumberKey: 'unhcrNumber', officerKey: 'vettingOfficer' }
+      { docNumberKey: 'unhcrNumber', officerKey: 'vettingOfficer' },
+      { enrichAdditionalInfo: true }
     );
     const updated = [newRecord, ...refugees];
     setRefugees(updated);
@@ -751,6 +786,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
     const resNo = `إقامة-2026-0${foreigners.length + 342}`;
     const newRecord: ForeignerResident = syncUnifiedCommonFields(
       {
+        ...foreignerForm,
         id: generateId(),
         residenceNumber: resNo,
         fullName: foreignerForm.fullName || '',
@@ -758,7 +794,8 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
         nationality: foreignerForm.nationality || 'الهند',
         employer: foreignerForm.employer || 'جهة عمل مرخصة',
         profession: foreignerForm.profession || 'خبير / موظف',
-        entryDate: new Date().toISOString().split('T')[0],
+        entryDate: foreignerForm.entryDate || new Date().toISOString().split('T')[0],
+        dataEntryDate: foreignerForm.dataEntryDate || getTodayIsoDate(),
         entryPort: foreignerForm.portName || foreignerForm.entryPort || 'مطار صنعاء الدولي',
         residenceExpiryDate: foreignerForm.residenceExpiryDate || '2027-12-31',
         medicalExamResult: (foreignerForm.medicalExamResult as any) || 'لائق طبياً',
@@ -772,7 +809,8 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
       },
-      { docNumberKey: 'passportNumber', portKey: 'entryPort' }
+      { docNumberKey: 'passportNumber', portKey: 'entryPort', entryDateKey: 'dataEntryDate' },
+      { enrichAdditionalInfo: true }
     );
     const updated = [newRecord, ...foreigners];
     setForeigners(updated);
@@ -793,6 +831,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
     const targetDate = new Date(Date.now() + slaDays * 86400000).toISOString().split('T')[0];
     const newRecord: CitizenshipAndLegalCase = syncUnifiedCommonFields(
       {
+        ...citizenshipForm,
         id: generateId(),
         caseNumber: caseNo,
         serviceType: (citizenshipForm.serviceType as any) || 'زواج يمني من أجنبية',
@@ -810,6 +849,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
         phone: citizenshipForm.phone || '',
         governorate: citizenshipForm.governorate || '',
         portName: citizenshipForm.portName || '',
+        entryDate: citizenshipForm.entryDate || getTodayIsoDate(),
         notes: citizenshipForm.notes || '',
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
@@ -818,7 +858,8 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
         nameKey: 'applicantName',
         docNumberKey: 'applicantIdOrPassport',
         nationalityKey: 'applicantNationality'
-      }
+      },
+      { enrichAdditionalInfo: true }
     );
     const updated = [newRecord, ...citizenshipCases];
     setCitizenshipCases(updated);
@@ -837,6 +878,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
     const licNo = `ترخيص-أمني-2026-0${companies.length + 89}`;
     const newRecord: MonitoredCompany = syncUnifiedCommonFields(
       {
+        ...companyForm,
         id: generateId(),
         licenseNumber: licNo,
         companyName: companyForm.companyName || '',
@@ -854,6 +896,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
         nationalId: companyForm.nationalId || '',
         portName: companyForm.portName || '',
         investigatingOfficer: companyForm.investigatingOfficer || currentUser?.name || 'مفتش الرقابة',
+        entryDate: companyForm.entryDate || getTodayIsoDate(),
         notes: companyForm.notes || '',
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
@@ -861,7 +904,8 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
       {
         nameKey: 'ownerName',
         docNumberKey: 'commercialRecord'
-      }
+      },
+      { enrichAdditionalInfo: true }
     );
     const updated = [newRecord, ...companies];
     setCompanies(updated);
@@ -1281,8 +1325,13 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
                 <div className="grid grid-cols-2 gap-2 bg-slate-50/80 p-2 rounded-lg text-[11px]">
                   <div><span className="text-muted-foreground block text-[10px]">الجنسية والجواز:</span> <span className="font-mono font-semibold">{f.nationality} ({f.passportNumber})</span></div>
                   <div><span className="text-muted-foreground block text-[10px]">انتهاء الإقامة:</span> <span className="font-semibold">{f.residenceExpiryDate}</span></div>
-                  <div><span className="text-muted-foreground block text-[10px]">جهة العمل:</span> <span className="font-medium truncate block">{f.employer}</span></div>
-                  <div><span className="text-muted-foreground block text-[10px]">الفحص الطبي:</span> <span className="text-emerald-700 font-bold">{f.medicalExamResult}</span></div>
+                  <div><span className="text-muted-foreground block text-[10px]">جهة العمل / الكفيل:</span> <span className="font-medium truncate block">{f.sponsorName || f.employer}</span></div>
+                  <div><span className="text-muted-foreground block text-[10px]">تاريخ الإدخال / الطبي:</span> <span className="text-emerald-700 font-bold font-mono">{f.dataEntryDate || f.createdAt?.slice(0, 10) || '-'} · {f.medicalExamResult}</span></div>
+                  {(f.additionalInfo || f.notes) && (
+                    <div className="col-span-2 text-[10px] text-slate-600 whitespace-pre-line border-t pt-1">
+                      {f.additionalInfo || f.notes}
+                    </div>
+                  )}
                 </div>
                 <div className="pt-1 border-t flex justify-end">
                   <Button
@@ -1306,7 +1355,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
 
           {/* Desktop Scrollable Table */}
           <div className="hidden md:block adaptive-table-container rounded-2xl border bg-card">
-            <table className="w-full min-w-[820px] text-xs text-right">
+            <table className="w-full min-w-[920px] text-xs text-right">
               <thead className="bg-slate-100 border-b">
                 <tr>
                   <th className="p-3">رقم الإقامة</th>
@@ -1314,6 +1363,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
                   <th className="p-3">الجنسية والجواز</th>
                   <th className="p-3">جهة العمل / الكفيل</th>
                   <th className="p-3">المهنة</th>
+                  <th className="p-3">تاريخ الإدخال</th>
                   <th className="p-3">انتهاء الإقامة</th>
                   <th className="p-3">الفحص الطبي</th>
                   <th className="p-3">الحالة الأمنية</th>
@@ -1326,8 +1376,12 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
                     <td className="p-3 font-mono font-bold text-primary">{f.residenceNumber}</td>
                     <td className="p-3 font-bold text-slate-800">{f.fullName}</td>
                     <td className="p-3 font-mono">{f.nationality} ({f.passportNumber})</td>
-                    <td className="p-3">{f.employer}</td>
+                    <td className="p-3">
+                      <div>{f.employer}</div>
+                      {f.sponsorName && <div className="text-[10px] text-indigo-700 font-semibold">كفيل: {f.sponsorName}</div>}
+                    </td>
                     <td className="p-3">{f.profession}</td>
+                    <td className="p-3 font-mono text-slate-600">{f.dataEntryDate || f.createdAt?.slice(0, 10) || '-'}</td>
                     <td className="p-3 font-mono">{f.residenceExpiryDate}</td>
                     <td className="p-3 text-emerald-700 font-bold">{f.medicalExamResult}</td>
                     <td className="p-3"><Badge variant="outline" className="text-[10px]">{f.securityClearanceStatus}</Badge></td>
@@ -2549,6 +2603,7 @@ export const SovereignModulesHub: React.FC<SovereignModulesHubProps> = ({ initia
                   entryPort: patch.portName !== undefined ? patch.portName : prev.entryPort
                 }))
               }
+              entryDateKey="dataEntryDate"
               notesContextHint="ملاحظات إقامة الوافد الأجنبي"
             />
           </div>

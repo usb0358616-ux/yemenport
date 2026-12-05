@@ -58,6 +58,47 @@
                 android:layout_height="44dp"
                 android:layout_marginTop="8dp"
                 android:text="ضغط وفحص صحة قاعدة البيانات (WAL Checkpoint)" />
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:layout_marginTop="12dp"
+                android:layout_marginBottom="10dp"
+                android:background="@color/sovereign_surface_muted" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="التبادل المشفر بين الويب والأندرويد (AES-256-GCM)"
+                android:textColor="@color/sovereign_primary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvEncryptedBackupStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="حالة النسخ المشفر: جارٍ الفحص..."
+                android:textColor="@color/sovereign_text_secondary"
+                android:textSize="12sp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnExportEncryptedExchange"
+                style="@style/SovereignPrimaryButton"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginTop="8dp"
+                android:text="تصدير حزمة تبادل مشفرة (.moienc.json)"
+                app:backgroundTint="@color/sovereign_emerald" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnImportEncryptedExchange"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="8dp"
+                android:text="استيراد ودمج حزمة مشفرة (من الويب أو جهاز آخر)" />
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
 
@@ -98,6 +139,15 @@
                     app:backgroundTint="@color/sovereign_emerald" />
             </LinearLayout>
 
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnVerifyAuditChain"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:layout_marginTop="8dp"
+                android:text="فحص سلسلة SHA-256 لسجل التدقيق"
+                android:textSize="12sp" />
+
             <TextView
                 android:id="@+id/tvUsersAndAuditSummary"
                 android:layout_width="match_parent"
@@ -106,6 +156,46 @@
                 android:lineSpacingExtra="4dp"
                 android:textColor="@color/sovereign_text_primary"
                 android:textSize="12sp" />
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
+
+    <com.google.android.material.card.MaterialCardView
+        style="@style/SovereignCard"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="تصفير كافة البيانات المدخلة والتجريبية (البدء من الصفر)"
+                android:textColor="@color/sovereign_danger"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:lineSpacingExtra="3dp"
+                android:text="يقوم هذا الإجراء بحذف جميع السجلات التشغيلية والتجريبية (المسافرون، الخارجية، المضبوطات، الأجانب، البلاغات، الدوريات، البطاقات، والمناوبات) مع الإبقاء على حسابات المستخدمين والمنافذ والضباط وقواعد الدماغ الأساسية."
+                android:textColor="@color/sovereign_text_secondary"
+                android:textSize="12sp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnResetOperationalData"
+                style="@style/SovereignPrimaryButton"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginTop="10dp"
+                android:text="تصفير كافة البيانات المدخلة والبدء من الصفر"
+                app:backgroundTint="@color/sovereign_danger" />
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
 </LinearLayout>

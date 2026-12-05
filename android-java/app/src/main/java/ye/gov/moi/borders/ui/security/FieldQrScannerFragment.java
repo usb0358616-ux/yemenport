@@ -164,7 +164,9 @@ public class FieldQrScannerFragment extends Fragment {
             recordCheckpointEvent("مغادرة_واسترداد_تأمين"));
 
         loadRecentEvents();
-        lookupQrCode("YEM-IDQR-2026-0001");
+        if (!SovereignSeedManager.isCleanSlateMode(requireContext())) {
+            lookupQrCode("YEM-IDQR-2026-0001");
+        }
     }
 
     private void lookupQrCode(String rawCode) {

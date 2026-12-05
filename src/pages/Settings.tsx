@@ -42,8 +42,18 @@ import {
   setCurrentUser,
   getAuditLogs,
   addAuditLog,
-  generateId
+  generateId,
+  resetEnteredOperationalData,
+  ResetOperationalDataResult,
+  verifyAuditLogChain
 } from '@/lib/storage';
+import {
+  buildEncryptedExchangeEnvelope,
+  importEncryptedExchangeEnvelope,
+  isEncryptedBackupOverdue24h,
+  getLastEncryptedBackupAt
+} from '@/lib/encryptedBackup';
+import { notifySovereignDataUpdated } from '@/lib/unifiedImportHub';
 import { PortOfficer, AuditLogEntity } from '@/lib/types';
 import { SOVEREIGN_PORTS, SOVEREIGN_ROLES, SovereignUserRole } from '@/lib/constants';
 import {
@@ -67,7 +77,7 @@ import {
   formatBytesArabic,
   SovereignStorageStats
 } from '@/lib/sovereignStorageBackend';
-import { HardDrive, Cloud, CloudOff, UploadCloud, ExternalLink } from 'lucide-react';
+import { HardDrive, Cloud, CloudOff, UploadCloud, ExternalLink, AlertTriangle, RotateCcw } from 'lucide-react';
 import { useFirebaseSync } from '@/components/FirebaseProvider';
 import { FIRESTORE_PRICING_URL, FIRESTORE_UPGRADE_URL } from '@/lib/firebase';
 
@@ -144,6 +154,17 @@ const Settings = () => {
 
   const [storageStats, setStorageStats] = useState<SovereignStorageStats | null>(null);
   const [isOptimizingStorage, setIsOptimizingStorage] = useState(false);
+  const [resetDialogOpen, setResetDialogOpen] = useState(false);
+  const [isResettingOperational, setIsResettingOperational] = useState(false);
+  const [resetIncludeAuditLogs, setResetIncludeAuditLogs] = useState(false);
+  const [resetIncludeCloud, setResetIncludeCloud] = useState(false);
+  const [lastResetSummary, setLastResetSummary] = useState<ResetOperationalDataResult | null>(null);
+  const [auditIntegrityResult, setAuditIntegrityResult] = useState<ReturnType<typeof verifyAuditLogChain> | null>(null);
+  const [backupPassword, setBackupPassword] = useState('');
+  const [isExportingEncrypted, setIsExportingEncrypted] = useState(false);
+  const [isImportingEncrypted, setIsImportingEncrypted] = useState(false);
+  const [lastEncryptedBackupAt, setLastEncryptedBackupAt] = useState<string | null>(() => getLastEncryptedBackupAt());
+  const backupOverdueStatus = useMemo(() => isEncryptedBackupOverdue24h(), [lastEncryptedBackupAt, activeTab]);
 
   const {
     firebaseUser,
@@ -162,18 +183,129 @@ const Settings = () => {
     signInWithGoogle,
     signOutFirebase,
     syncNow,
+    wipeCloudOperationalData,
   } = useFirebaseSync();
 
   const refreshSecurityState = () => {
     setOfficers(getPortOfficers());
     setManagedUsers(getManagedUsers());
     setAuditLogs(getAuditLogs());
+    setAuditIntegrityResult(verifyAuditLogChain());
+    setLastEncryptedBackupAt(getLastEncryptedBackupAt());
     void getSovereignStorageStats().then(setStorageStats);
   };
 
   useEffect(() => {
     refreshSecurityState();
   }, [activeTab]);
+
+  const handleExportEncryptedPackage = async () => {
+    if (!backupPassword.trim() || backupPassword.trim().length < 6) {
+      toast({
+        title: 'كلمة مرور التشفير مطلوبة',
+        description: 'أدخل كلمة مرور من 6 أحرف أو أكثر لتشفير حزمة التبادل والنسخة الاحتياطية.',
+        variant: 'destructive'
+      });
+      return;
+    }
+    setIsExportingEncrypted(true);
+    try {
+      const envelope = await buildEncryptedExchangeEnvelope(backupPassword);
+      const blob = new Blob([JSON.stringify(envelope, null, 2)], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `sovereign_encrypted_exchange_${new Date().toISOString().slice(0, 10)}.moienc.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setLastEncryptedBackupAt(envelope.createdAt);
+      addAuditLog('تصدير كشف', 'الأمان والصلاحيات', 'تصدير نسخة احتياطية/حزمة تبادل مشفرة AES-256-GCM');
+      toast({
+        title: 'تم التشفير والتصدير بنجاح',
+        description: 'الحزمة مشفرة بـ AES-256-GCM وجاهزة للحفظ أو الاستيراد في أجهزة الميدان.'
+      });
+    } catch (err: any) {
+      toast({
+        title: 'فشل التصدير المشفر',
+        description: err?.message || 'تعذر إنشاء الحزمة المشفرة',
+        variant: 'destructive'
+      });
+    } finally {
+      setIsExportingEncrypted(false);
+    }
+  };
+
+  const handleImportEncryptedPackage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!backupPassword.trim() || backupPassword.trim().length < 6) {
+      toast({
+        title: 'أدخل كلمة مرور فك التشفير أولاً',
+        description: 'يرجى كتابة كلمة المرور المستخدمة عند تشفير الحزمة قبل اختيار الملف.',
+        variant: 'destructive'
+      });
+      return;
+    }
+    setIsImportingEncrypted(true);
+    try {
+      const text = await file.text();
+      const res = await importEncryptedExchangeEnvelope(text, backupPassword);
+      refreshSecurityState();
+      toast({
+        title: 'تم فك التشفير ودمج الحزمة بنجاح',
+        description: `تم دمج ${res.totalMerged} سجل من منصة (${res.sourcePlatform}) دون فقدان البيانات الحالية.`
+      });
+    } catch (err: any) {
+      toast({
+        title: 'تعذر فك تشفير الحزمة',
+        description: err?.message || 'كلمة المرور خاطئة أو الملف تالف',
+        variant: 'destructive'
+      });
+    } finally {
+      setIsImportingEncrypted(false);
+    }
+  };
+
+  const handleConfirmOperationalReset = async () => {
+    if (!canManageSettings) {
+      toast({
+        title: 'صلاحية مقيدة',
+        description: 'تصفير البيانات مقتصر على مسؤولي النظام والإدارة العليا.',
+        variant: 'destructive'
+      });
+      return;
+    }
+    setIsResettingOperational(true);
+    try {
+      const localRes = resetEnteredOperationalData({ includeAuditLogs: resetIncludeAuditLogs });
+      let cloudMsg = '';
+      if (resetIncludeCloud && firebaseUser?.emailVerified) {
+        const cloudRes = await wipeCloudOperationalData();
+        if (cloudRes) {
+          cloudMsg = ` | السحابة: ${cloudRes.deletedDocs} وثيقة من ${cloudRes.collectionsCleared} وحدة.`;
+        }
+      }
+      setLastResetSummary(localRes);
+      refreshSecurityState();
+      notifySovereignDataUpdated('all');
+      setResetDialogOpen(false);
+      toast({
+        title: 'تم تصفير البيانات المدخلة بنجاح',
+        description: `تم حذف ${localRes.clearedRecordsEstimate} سجل تشغيلي و${localRes.clearedDrafts} مسودة (${localRes.clearedCollections} وحدة) مع الإبقاء على المستخدمين والمنافذ.${cloudMsg}`
+      });
+    } catch (err: any) {
+      toast({
+        title: 'تعذر إتمام التصفير',
+        description: err?.message || 'حدث خطأ أثناء تصفير البيانات.',
+        variant: 'destructive'
+      });
+    } finally {
+      setIsResettingOperational(false);
+    }
+  };
 
   const handleOptimizeStorage = async () => {
     setIsOptimizingStorage(true);
@@ -1021,8 +1153,53 @@ const Settings = () => {
                       تصدير Excel
                     </Button>
                   )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      const check = verifyAuditLogChain();
+                      setAuditIntegrityResult(check);
+                      toast({
+                        title: check.intact ? 'سلسلة التدقيق سليمة 100%' : 'تحذير: كسر في سلسلة التدقيق',
+                        description: check.intact
+                          ? `تم التحقق من سلامة ${check.totalChained} سجل موثق بتجزئة SHA-256.`
+                          : `تم رصد عدم تطابق في ${check.brokenIds.length} سجل.`,
+                        variant: check.intact ? 'default' : 'destructive'
+                      });
+                    }}
+                    className="gap-1.5 font-bold"
+                  >
+                    <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                    فحص سلسلة SHA-256
+                  </Button>
                 </div>
               </div>
+
+              {auditIntegrityResult && (
+                <div
+                  className={`mt-3 p-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+                    auditIntegrityResult.intact
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      : 'bg-rose-50 border-rose-200 text-rose-900'
+                  }`}
+                >
+                  <span className="font-bold flex items-center gap-1.5">
+                    {auditIntegrityResult.intact ? (
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                    ) : (
+                      <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />
+                    )}
+                    {auditIntegrityResult.intact
+                      ? `سلسلة التدقيق الرقابية محمية بتوقيع SHA-256 متسلسل (${auditIntegrityResult.totalChained} سجل سليم)`
+                      : `تم اكتشاف تلاعب أو كسر في (${auditIntegrityResult.brokenIds.length}) سجل`}
+                  </span>
+                  {auditIntegrityResult.legacyUnchained > 0 && (
+                    <span className="text-[11px] opacity-80">
+                      سجلات أرشيفية قديمة: {auditIntegrityResult.legacyUnchained}
+                    </span>
+                  )}
+                </div>
+              )}
 
               {/* Filter toolbar */}
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 pt-3">
@@ -1481,6 +1658,122 @@ const Settings = () => {
               )}
             </CardContent>
           </Card>
+
+          {/* Encrypted Backup & Cross-Platform Field Exchange Card (AES-256-GCM) */}
+          <Card className="rounded-2xl border-emerald-200 md:col-span-2 bg-emerald-50/20">
+            <CardHeader className="bg-emerald-50/80 border-b border-emerald-200/70">
+              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 rounded-xl bg-emerald-100 text-emerald-800 border border-emerald-200">
+                    <Lock className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <CardTitle className="text-base text-emerald-950">
+                      النسخ الاحتياطي المشفر وتبادل الحزم الميدانية (AES-256-GCM)
+                    </CardTitle>
+                    <CardDescription className="text-emerald-900/80">
+                      تصدير واستيراد حزم تشغيلية مشفرة بالكامل للتبادل الآمن أوفلاين بين المركز الرئيسي وتطبيق الأندرويد الميداني.
+                    </CardDescription>
+                  </div>
+                </div>
+                {backupOverdueStatus.overdue ? (
+                  <Badge className="bg-amber-100 text-amber-900 border border-amber-300 font-bold">
+                    {lastEncryptedBackupAt
+                      ? `مضى ${backupOverdueStatus.hoursSince} ساعة على آخر نسخة مشفرة`
+                      : 'تنبيه: لم يتم أخذ نسخة مشفرة بعد'}
+                  </Badge>
+                ) : (
+                  <Badge className="bg-emerald-100 text-emerald-900 border border-emerald-300 font-bold">
+                    محدّثة ({new Date(lastEncryptedBackupAt!).toLocaleString('ar-YE')})
+                  </Badge>
+                )}
+              </div>
+            </CardHeader>
+            <CardContent className="p-5 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                <div>
+                  <label className="text-xs font-bold text-slate-700 block mb-1">
+                    كلمة مرور تشفير / فك تشفير الحزمة (6 أحرف على الأقل):
+                  </label>
+                  <Input
+                    type="password"
+                    value={backupPassword}
+                    onChange={e => setBackupPassword(e.target.value)}
+                    placeholder="أدخل كلمة مرور قوية للحزمة..."
+                    className="bg-white text-xs"
+                  />
+                </div>
+                <Button
+                  type="button"
+                  disabled={!canExport || isExportingEncrypted}
+                  onClick={handleExportEncryptedPackage}
+                  className="bg-emerald-700 hover:bg-emerald-800 text-white font-bold gap-1.5"
+                >
+                  <Download className="h-4 w-4" />
+                  {isExportingEncrypted ? 'جاري التشفير...' : 'تصدير حزمة مشفرة (.moienc.json)'}
+                </Button>
+                <label className="inline-flex">
+                  <input
+                    type="file"
+                    accept=".json,.moienc.json,application/json"
+                    onChange={handleImportEncryptedPackage}
+                    disabled={!canManageSettings || isImportingEncrypted}
+                    className="hidden"
+                  />
+                  <span className="w-full inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-md border border-emerald-600 bg-white hover:bg-emerald-50 text-emerald-800 text-xs font-bold cursor-pointer">
+                    <UploadCloud className="h-4 w-4" />
+                    {isImportingEncrypted ? 'جاري الفك والدمج...' : 'استيراد ودمج حزمة مشفرة'}
+                  </span>
+                </label>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Operational Data Reset Card (Start from Zero) */}
+          <Card className="rounded-2xl border-rose-200 md:col-span-2 bg-rose-50/30">
+            <CardHeader className="bg-rose-50/80 border-b border-rose-200/70">
+              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="p-2.5 rounded-xl bg-rose-100 text-rose-700 border border-rose-200">
+                    <RotateCcw className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <CardTitle className="text-base text-rose-950">
+                      تصفير كافة البيانات المدخلة والتجريبية (البدء من الصفر)
+                    </CardTitle>
+                    <CardDescription className="text-rose-900/80">
+                      حذف جميع سجلات المسافرين والبلاغات والأطقم والمذكرات والمضبوطات والوافدين والأختام المسجلة، مع الإبقاء التام على حسابات المستخدمين والمنافذ وضباط المناوبة وقواعد العقل الذكي التأسيسية.
+                    </CardDescription>
+                  </div>
+                </div>
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  disabled={!canManageSettings}
+                  onClick={() => {
+                    setResetIncludeCloud(Boolean(firebaseUser?.emailVerified));
+                    setResetDialogOpen(true);
+                  }}
+                  className="font-bold gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  تصفير البيانات الآن
+                </Button>
+              </div>
+            </CardHeader>
+            {lastResetSummary && (
+              <CardContent className="p-4 text-xs text-rose-950 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  آخر تصفير: تم حذف <strong>{lastResetSummary.clearedRecordsEstimate}</strong> سجل من{' '}
+                  <strong>{lastResetSummary.clearedCollections}</strong> وحدة وإلغاء{' '}
+                  <strong>{lastResetSummary.clearedDrafts}</strong> مسودة.
+                </span>
+                <span className="font-mono text-[11px] text-rose-700">
+                  {new Date(lastResetSummary.resetAt).toLocaleString('ar-YE')}
+                </span>
+              </CardContent>
+            )}
+          </Card>
         </div>
       )}
 
@@ -1739,6 +2032,57 @@ const Settings = () => {
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setResetPwUser(null)}>إلغاء</Button>
             <Button onClick={handleConfirmResetPassword} className="bg-primary text-white font-bold">تحديث كلمة المرور</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Dialog: Confirm Operational Data Reset */}
+      <Dialog open={resetDialogOpen} onOpenChange={setResetDialogOpen}>
+        <DialogContent className="max-w-md w-[94vw] text-right" dir="rtl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-rose-700">
+              <AlertTriangle className="h-5 w-5 shrink-0" />
+              <span>تأكيد تصفير كافة البيانات المدخلة</span>
+            </DialogTitle>
+            <DialogDescription className="text-right leading-relaxed pt-1">
+              سيؤدي هذا الإجراء إلى مسح جميع السجلات المدخلة والمستوردة والتجريبية في كافة الوحدات للبدء بإدخال بيانات جديدة نظيفة. لن يتم مسح حسابات الدخول أو المنافذ أو دليل الضباط أو قواعد العقل الذكي التأسيسية.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2 text-xs">
+            <label className="flex items-center gap-2 cursor-pointer p-2.5 rounded-lg border bg-slate-50">
+              <input
+                type="checkbox"
+                checked={resetIncludeAuditLogs}
+                onChange={(e) => setResetIncludeAuditLogs(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300"
+              />
+              <span>مسح سجل التدقيق الرقابي المحلي أيضاً (Audit Logs)</span>
+            </label>
+            {firebaseUser?.emailVerified && (
+              <label className="flex items-center gap-2 cursor-pointer p-2.5 rounded-lg border bg-amber-50 border-amber-200">
+                <input
+                  type="checkbox"
+                  checked={resetIncludeCloud}
+                  onChange={(e) => setResetIncludeCloud(e.target.checked)}
+                  className="h-4 w-4 rounded border-amber-400"
+                />
+                <span>تصفير البيانات التشغيلية في السحابة (Firestore) لمنع إعادة استرجاعها</span>
+              </label>
+            )}
+          </div>
+          <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-2">
+            <Button variant="outline" onClick={() => setResetDialogOpen(false)} disabled={isResettingOperational}>
+              إلغاء
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => void handleConfirmOperationalReset()}
+              disabled={isResettingOperational}
+              className="font-bold gap-1.5"
+            >
+              <RotateCcw className={`h-4 w-4 ${isResettingOperational ? 'animate-spin' : ''}`} />
+              {isResettingOperational ? 'جاري التصفير...' : 'تأكيد التصفير والبدء من الصفر'}
+            </Button>
           </div>
         </DialogContent>
       </Dialog>

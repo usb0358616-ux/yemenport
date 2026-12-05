@@ -47,6 +47,11 @@ public class MofaVisaRequestEntity {
     public String mofaDirective = "";
     public String approvalStatus = "معتمد رسمياً";
     public String securityClearanceStatus = "معتمد";
+    public String entryDate = "";
+    public String sponsorName = "";
+    public String sponsorPhone = "";
+    public String sponsorNationalId = "";
+    public String sponsorAddress = "";
     public String sourceFileName = "";
     public String additionalInfo = "";
     public String createdAt = "";

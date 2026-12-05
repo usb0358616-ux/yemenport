@@ -33,6 +33,8 @@ public class PreEntryPermitEntity {
     public String visitPurpose = "";
     public String localSponsorName = "";
     public String localSponsorPhone = "";
+    public String localSponsorNationalId = "";
+    public String localSponsorAddress = "";
     public String osintSummary = "";
     public int osintRiskScore = 0;
     public String osintAdvisoryFlags = "";
@@ -48,6 +50,13 @@ public class PreEntryPermitEntity {
     public String governorate = "";
     public String portName = "";
     public String investigatingOfficer = "";
+    public String entryDate = "";
+    public String sourceFileName = "";
+    public String sponsorName = "";
+    public String sponsorPhone = "";
+    public String sponsorNationalId = "";
+    public String sponsorAddress = "";
+    public String additionalInfo = "";
     public String notes = "";
     public String createdAt = "";
     public String updatedAt = "";

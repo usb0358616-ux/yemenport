@@ -35,6 +35,13 @@ public class ForeignerResidentEntity {
     public String governorate = "";
     public String portName = "";
     public String investigatingOfficer = "";
+    public String dataEntryDate = "";
+    public String sourceFileName = "";
+    public String sponsorName = "";
+    public String sponsorPhone = "";
+    public String sponsorNationalId = "";
+    public String sponsorAddress = "";
+    public String additionalInfo = "";
     public String notes = "";
     public String createdAt = "";
     public String updatedAt = "";

@@ -6,6 +6,7 @@ import androidx.annotation.NonNull;
 import androidx.room.Database;
 import androidx.room.Room;
 import androidx.room.RoomDatabase;
+import androidx.room.migration.Migration;
 import androidx.sqlite.db.SupportSQLiteDatabase;
 
 import java.io.File;
@@ -84,13 +85,76 @@ import ye.gov.moi.borders.data.entity.UserEntity;
         HeldPassportEntity.class,
         OfficerShiftEntity.class
     },
-    version = 3,
+    version = 5,
     exportSchema = true
 )
 public abstract class AppDatabase extends RoomDatabase {
     public static final String DB_NAME = "sovereign_borders_wal.db";
     private static volatile AppDatabase INSTANCE;
     public static final ExecutorService DB_EXECUTOR = Executors.newFixedThreadPool(4);
+
+    public static final Migration MIGRATION_3_4 = new Migration(3, 4) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase db) {
+            String[] sponsorAndDateTables = {
+                "seizures", "migrants", "refugees", "movement_permits",
+                "movements", "reports", "citizenship_cases", "monitored_companies",
+                "correspondence", "sponsor_and_cards", "held_passports"
+            };
+            for (String table : sponsorAndDateTables) {
+                db.execSQL("ALTER TABLE " + table + " ADD COLUMN entryDate TEXT DEFAULT ''");
+                db.execSQL("ALTER TABLE " + table + " ADD COLUMN sourceFileName TEXT DEFAULT ''");
+                db.execSQL("ALTER TABLE " + table + " ADD COLUMN sponsorName TEXT DEFAULT ''");
+                db.execSQL("ALTER TABLE " + table + " ADD COLUMN sponsorPhone TEXT DEFAULT ''");
+                db.execSQL("ALTER TABLE " + table + " ADD COLUMN sponsorNationalId TEXT DEFAULT ''");
+                db.execSQL("ALTER TABLE " + table + " ADD COLUMN sponsorAddress TEXT DEFAULT ''");
+                db.execSQL("ALTER TABLE " + table + " ADD COLUMN additionalInfo TEXT DEFAULT ''");
+            }
+
+            // travelers already has additionalInfo
+            db.execSQL("ALTER TABLE travelers ADD COLUMN entryDate TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE travelers ADD COLUMN sourceFileName TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE travelers ADD COLUMN sponsorName TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE travelers ADD COLUMN sponsorPhone TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE travelers ADD COLUMN sponsorNationalId TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE travelers ADD COLUMN sponsorAddress TEXT DEFAULT ''");
+
+            // foreigners already has border entryDate; use dataEntryDate for data-entry date
+            db.execSQL("ALTER TABLE foreigners ADD COLUMN dataEntryDate TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE foreigners ADD COLUMN sourceFileName TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE foreigners ADD COLUMN sponsorName TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE foreigners ADD COLUMN sponsorPhone TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE foreigners ADD COLUMN sponsorNationalId TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE foreigners ADD COLUMN sponsorAddress TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE foreigners ADD COLUMN additionalInfo TEXT DEFAULT ''");
+
+            // mofa_requests already has sourceFileName & additionalInfo
+            db.execSQL("ALTER TABLE mofa_requests ADD COLUMN entryDate TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE mofa_requests ADD COLUMN sponsorName TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE mofa_requests ADD COLUMN sponsorPhone TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE mofa_requests ADD COLUMN sponsorNationalId TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE mofa_requests ADD COLUMN sponsorAddress TEXT DEFAULT ''");
+
+            // pre_entry_permits
+            db.execSQL("ALTER TABLE pre_entry_permits ADD COLUMN localSponsorNationalId TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE pre_entry_permits ADD COLUMN localSponsorAddress TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE pre_entry_permits ADD COLUMN entryDate TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE pre_entry_permits ADD COLUMN sourceFileName TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE pre_entry_permits ADD COLUMN sponsorName TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE pre_entry_permits ADD COLUMN sponsorPhone TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE pre_entry_permits ADD COLUMN sponsorNationalId TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE pre_entry_permits ADD COLUMN sponsorAddress TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE pre_entry_permits ADD COLUMN additionalInfo TEXT DEFAULT ''");
+        }
+    };
+
+    public static final Migration MIGRATION_4_5 = new Migration(4, 5) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase db) {
+            db.execSQL("ALTER TABLE audit_logs ADD COLUMN prevHash TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE audit_logs ADD COLUMN entryHash TEXT DEFAULT ''");
+        }
+    };
 
     public abstract TravelerDao travelerDao();
     public abstract MofaDao mofaDao();
@@ -109,6 +173,7 @@ public abstract class AppDatabase extends RoomDatabase {
                             DB_NAME
                         )
                         .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
+                        .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
                         .addCallback(new Callback() {
                             @Override
                             public void onOpen(@NonNull SupportSQLiteDatabase db) {

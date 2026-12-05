@@ -1,4 +1,3 @@
-import { generateSmartMappingWithGemini, SmartMappingItem } from '../services/geminiService';
 import { FIELD_SYNONYMS } from './smartFieldMatcher';
 import { normalizeArabic } from './storage';
 import { appBrain } from './LearningBrainService';
@@ -62,6 +61,11 @@ export function localMatchColumn(column: string): { target: string; confidence: 
     ['receiveDate', 'exitDate', 'مطابقة حركة: ت. الخروج / تاريخ الاستلام'],
     ['status', 'status', 'مطابقة تأشيرات: الحالة (مؤشر / مرتجع)'],
     ['returnReason', 'returnReason', 'مطابقة تأشيرات: سبب الإرتجاع'],
+    ['entryDate', 'entryDate', 'مطابقة نظام: تاريخ الإدخال'],
+    ['sponsorPhone', 'sponsorPhone', 'مطابقة كفيل: رقم هاتف الكفيل'],
+    ['sponsorNationalId', 'sponsorNationalId', 'مطابقة كفيل: رقم هوية الكفيل'],
+    ['sponsorAddress', 'sponsorAddress', 'مطابقة كفيل: عنوان الكفيل'],
+    ['sponsorName', 'sponsorName', 'مطابقة كفيل: اسم الكفيل / الضامن'],
     ['nationalId', 'nationalId', 'مطابقة هوية: الرقم الوطني'],
     ['notes', 'additionalInfo', 'مطابقة معلومات: معلومات إضافية وملاحظات']
   ];
@@ -120,24 +124,20 @@ export async function analyzeHeadersForMapping(
     return localMappings;
   }
 
-  // Otherwise, optionally attempt cloud enhancement if online
-  if (navigator.onLine) {
-    try {
-      const mappings = await generateSmartMappingWithGemini(columns, sampleRows);
-      if (mappings && mappings.length > 0) {
-        return mappings.map(m => ({
-          sourceColumn: m.sourceColumn,
-          targetField: m.targetField,
-          confidence: m.confidence,
-          reason: m.reason
-        }));
-      }
-    } catch {
-      // Soft fallback to local mappings
+  return localMappings.map(m => {
+    if (m.targetField !== 'ignore') return m;
+    const sampleValues = (sampleRows || []).map(row => (row && typeof row === 'object' ? row[m.sourceColumn] : ''));
+    const inferred = appBrain.inferFieldFromValueAndContext(m.sourceColumn, sampleValues);
+    if (inferred.field && inferred.field !== 'ignore' && inferred.confidence >= 0.65) {
+      return {
+        sourceColumn: m.sourceColumn,
+        targetField: inferred.field,
+        confidence: inferred.confidence,
+        reason: inferred.reason
+      };
     }
-  }
-
-  return localMappings;
+    return m;
+  });
 }
 
 export const DB_FIELDS_METADATA = [
@@ -166,12 +166,27 @@ export const DB_FIELDS_METADATA = [
   { key: 'destination', label: 'الوجهة', category: 'travel' },
   { key: 'visitReason', label: 'سبب الزيارة', category: 'travel' },
   { key: 'visaType', label: 'التأشيرة / نوع التأشيرة', category: 'travel' },
+  { key: 'requestNumber', label: 'رقم الطلب / المذكرة', category: 'travel' },
   { key: 'exitDate', label: 'ت. الخروج / تاريخ السفر', category: 'travel' },
   { key: 'receiveDate', label: 'تاريخ الاستلام', category: 'travel' },
+  { key: 'entryDate', label: 'تاريخ الإدخال للبيانات', category: 'system' },
   { key: 'center', label: 'المنفذ / المركز', category: 'travel' },
   { key: 'agency', label: 'إسم الوكالة / مكتب السفر', category: 'travel' },
+  { key: 'organization', label: 'الجهة / المنظمة', category: 'travel' },
+  { key: 'workLocation', label: 'مكان العمل', category: 'travel' },
+  { key: 'investigatingOfficer', label: 'ضابط التحقيق / المسؤول', category: 'travel' },
+  { key: 'sponsorName', label: 'اسم الكفيل / الضامن', category: 'sponsor' },
+  { key: 'sponsorPhone', label: 'هاتف الكفيل / الضامن', category: 'sponsor' },
+  { key: 'sponsorNationalId', label: 'رقم هوية الكفيل', category: 'sponsor' },
+  { key: 'sponsorAddress', label: 'عنوان الكفيل / الضامن', category: 'sponsor' },
   { key: 'status', label: 'الحالة (مؤشر / مرتجع)', category: 'travel' },
   { key: 'returnReason', label: 'سبب الإرتجاع', category: 'travel' },
-  { key: 'additionalInfo', label: 'معلومات إضافية', category: 'other' },
-  { key: 'ignore', label: '-- تجاهل --', category: 'other' }
+  { key: 'additionalInfo', label: 'معلومات إضافية وملاحظات', category: 'other' },
+  { key: 'additionalInfo_auto', label: 'تجميع تلقائي في معلومات إضافية', category: 'other' },
+  { key: 'ignore', label: '-- تجاهل نهائياً --', category: 'other' }
 ];
+
+export function getFieldLabelAr(key: string): string {
+  const found = DB_FIELDS_METADATA.find(f => f.key === key);
+  return found ? found.label : key;
+}

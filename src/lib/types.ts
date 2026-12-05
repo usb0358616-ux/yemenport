@@ -13,6 +13,19 @@ export interface UnifiedCommonRecordFields {
   governorate?: string;
   portName?: string;
   investigatingOfficer?: string;
+  entryDate?: string;
+  dataEntryDate?: string;
+  sourceFileName?: string;
+  sponsorName?: string;
+  sponsorPhone?: string;
+  sponsorNationalId?: string;
+  sponsorAddress?: string;
+  localSponsorName?: string;
+  localSponsorPhone?: string;
+  localSponsorNationalId?: string;
+  localSponsorAddress?: string;
+  additionalInfo?: string;
+  unmappedFields?: Record<string, string>;
   notes?: string;
 }
 
@@ -133,6 +146,13 @@ export interface ExtractedTravelerData {
   vettingResult2?: string;
   vettingResult3?: string;
   vettingResult4?: string;
+  entryDate?: string;
+  dataEntryDate?: string;
+  sourceFileName?: string;
+  sponsorName?: string;
+  sponsorPhone?: string;
+  sponsorNationalId?: string;
+  sponsorAddress?: string;
   additionalInfo?: string;
   unmappedFields?: Record<string, string>;
   detectedDepartment?: 'travelers' | 'seizures' | 'migrants' | 'refugees' | 'foreigners' | 'mofa_visas' | 'reports' | 'permits' | 'correspondence';
@@ -405,6 +425,8 @@ export interface AuditLogEntity {
   details: string;
   ipAddress: string;
   deviceInfo: string;
+  prevHash?: string;
+  entryHash?: string;
 }
 
 // الوحدة 14: وحدة المطور وتخصيص المنظومة (Developer Module - EAV & Rules)

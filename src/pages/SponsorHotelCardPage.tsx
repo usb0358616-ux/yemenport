@@ -34,7 +34,7 @@ import {
   inspectNationalIdPattern
 } from '@/lib/identityForensics';
 import { HeldPassportSettlement, SponsorAndStayControl } from '@/lib/types';
-import { syncUnifiedCommonFields } from '@/lib/unifiedRecordFields';
+import { syncUnifiedCommonFields, getTodayIsoDate } from '@/lib/unifiedRecordFields';
 import { UnifiedCommonFieldsSection } from '@/components/UnifiedCommonFieldsSection';
 
 export default function SponsorHotelCardPage() {
@@ -58,6 +58,7 @@ export default function SponsorHotelCardPage() {
   const [hotelOrLandlordName, setHotelOrLandlordName] = useState('');
   const [hotelPhone, setHotelPhone] = useState('');
   const [depositAmountYer, setDepositAmountYer] = useState('50000');
+  const [entryDate, setEntryDate] = useState(() => getTodayIsoDate());
   const [guestNationalId, setGuestNationalId] = useState('');
   const [guestPhone, setGuestPhone] = useState('');
   const [governorate, setGovernorate] = useState('صنعاء');
@@ -109,6 +110,7 @@ export default function SponsorHotelCardPage() {
         nationalId: guestNationalId.trim() || undefined,
         phone: guestPhone.trim() || localSponsorPhone.trim() || undefined,
         governorate,
+        entryDate: entryDate || getTodayIsoDate(),
         investigatingOfficer: investigatingOfficer.trim() || user?.name || undefined,
         qrCardSerial,
         qrCardCode: `YEM-IDQR-2026-${seq}`,
@@ -128,7 +130,8 @@ export default function SponsorHotelCardPage() {
         nationalityKey: 'nationality',
         portKey: 'entryPort',
         notesKey: 'notes'
-      }
+      },
+      { enrichAdditionalInfo: true }
     );
 
     const next = [newItem, ...controls];
@@ -147,6 +150,7 @@ export default function SponsorHotelCardPage() {
     setLocalSponsorName('');
     setLocalSponsorNationalId('');
     setHotelOrLandlordName('');
+    setEntryDate(getTodayIsoDate());
     setGuestNationalId('');
     setGuestPhone('');
     setUnifiedNotes('');
@@ -316,6 +320,7 @@ export default function SponsorHotelCardPage() {
 
                   <UnifiedCommonFieldsSection
                     values={{
+                      entryDate,
                       nationalId: guestNationalId,
                       phone: guestPhone,
                       governorate,
@@ -323,6 +328,7 @@ export default function SponsorHotelCardPage() {
                       notes: unifiedNotes
                     }}
                     onChange={(patch) => {
+                      if (patch.entryDate !== undefined) setEntryDate(patch.entryDate);
                       if (patch.nationalId !== undefined) setGuestNationalId(patch.nationalId);
                       if (patch.phone !== undefined) setGuestPhone(patch.phone);
                       if (patch.governorate !== undefined) setGovernorate(patch.governorate);
@@ -330,6 +336,8 @@ export default function SponsorHotelCardPage() {
                       if (patch.notes !== undefined) setUnifiedNotes(patch.notes);
                     }}
                     showPortName={false}
+                    showSponsorFields={false}
+                    showEntryDate={true}
                     notesContextHint="ملاحظات بطاقة الهوية الرقمية والضمان المالي"
                   />
 
@@ -379,16 +387,27 @@ export default function SponsorHotelCardPage() {
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs text-slate-600">
                         <div className="flex items-center gap-1.5">
                           <UserCheck className="h-4 w-4 text-primary shrink-0" />
-                          <span>الضامن: <strong>{item.localSponsorName}</strong> (<span className="font-mono">{item.localSponsorNationalId}</span>)</span>
+                          <span>الضامن: <strong>{item.sponsorName || item.localSponsorName}</strong> (<span className="font-mono">{item.sponsorNationalId || item.localSponsorNationalId}</span>)</span>
                         </div>
                         <div className="flex items-center gap-1.5">
                           <Hotel className="h-4 w-4 text-primary shrink-0" />
                           <span>الفندق/السكن: <strong>{item.hotelOrLandlordName}</strong></span>
                         </div>
                         <div>
-                          <span>منفذ الدخول: <strong>{item.entryPort}</strong></span>
+                          <span>منفذ الدخول: <strong>{item.entryPort}</strong> · تاريخ الإدخال: <strong className="font-mono">{item.entryDate || item.createdAt?.slice(0, 10) || '-'}</strong></span>
                         </div>
+                        {(item.sponsorPhone || item.localSponsorPhone || item.sponsorAddress || item.localSponsorAddress) && (
+                          <div className="sm:col-span-2 lg:col-span-3 text-[11px] text-slate-500">
+                            هاتف الضامن: <span className="font-mono">{item.sponsorPhone || item.localSponsorPhone || '-'}</span> · العنوان: {item.sponsorAddress || item.localSponsorAddress || '-'}
+                          </div>
+                        )}
                       </div>
+
+                      {(item.additionalInfo || item.notes) && (
+                        <div className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 text-[11px] text-slate-700 whitespace-pre-line">
+                          {item.additionalInfo || item.notes}
+                        </div>
+                      )}
 
                       {(sponsorAudit.isSuspicious000 || item.sensitiveZoneAlert) && (
                         <div className="rounded-xl bg-rose-100/80 border border-rose-300 px-3 py-2 text-xs font-bold text-rose-900 flex items-center gap-2">

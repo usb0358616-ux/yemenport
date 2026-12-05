@@ -86,4 +86,19 @@ public interface SecurityOperationsDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     void insertShifts(List<OfficerShiftEntity> shifts);
+
+    @Query("DELETE FROM pre_entry_permits")
+    void deleteAllPreEntryPermits();
+
+    @Query("DELETE FROM qr_checkpoint_events")
+    void deleteAllQrEvents();
+
+    @Query("DELETE FROM sponsor_and_cards")
+    void deleteAllSponsorCards();
+
+    @Query("DELETE FROM held_passports")
+    void deleteAllHeldPassports();
+
+    @Query("DELETE FROM officer_shifts")
+    void deleteAllShifts();
 }

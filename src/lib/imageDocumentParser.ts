@@ -14,6 +14,7 @@ import {
 } from './nameSanitizer';
 import { brain } from './LearningBrainService';
 import { preprocessImageForOcr, runTesseractOcr } from '../services/tesseractOcrService';
+import { getTodayIsoDate, composeEnrichedAdditionalInfo } from './unifiedRecordFields';
 
 export interface VisaDetailsMeta {
   visaNumber?: string;
@@ -445,8 +446,32 @@ function normalizeRecordWithBrainAndSanitizer(
   const statusRaw = applyField(src.status, 'status');
   const fullNameEnglish = String(src.fullNameEnglish || src.passportName || '').trim();
   const phone = cleanPhoneString(src.phone || extraMeta.agencyReceipt?.clientPhones);
+  const entryDate = formatParsedDate(toWesternDigits(String(src.entryDate || ''))) || getTodayIsoDate();
+  const sponsorName = cleanArabicText(String(src.sponsorName || extraMeta.visaDetails?.sponsorName || '')) || undefined;
+  const sponsorPhone = cleanPhoneString(src.sponsorPhone) || undefined;
+  const sponsorNationalId = toWesternDigits(String(src.sponsorNationalId || '')).replace(/\s+/g, '').trim() || undefined;
+  const sponsorAddress = cleanArabicText(String(src.sponsorAddress || '')) || undefined;
   const requestNumber =
     toWesternDigits(String(src.requestNumber || extraMeta.visaDetails?.visaNumber || extraMeta.visaDetails?.applicationNumber || '')).trim();
+
+  const knownKeys = new Set([
+    'docType', 'isHandwritten', 'rawTranscribedText', 'serialNumber', 'fullName', 'fullNameArabic',
+    'firstName', 'secondName', 'thirdName', 'fourthName', 'lastName', 'fullNameEnglish', 'passportName',
+    'idNumber', 'passportNumber', 'nationalId', 'phone', 'country', 'nationality', 'governorate',
+    'placeOfBirth', 'placeOfIssue', 'birthDate', 'dateOfBirth', 'issueDate', 'expiryDate', 'receiveDate',
+    'exitDate', 'entryDate', 'age', 'profession', 'destination', 'agency', 'center', 'visitReason',
+    'visaType', 'gender', 'status', 'requestNumber', 'notes', 'mrzText', 'sponsorName', 'sponsorPhone',
+    'sponsorNationalId', 'sponsorAddress', 'visaDetails', 'agencyReceipt', 'memoData', 'handoverDeclaration',
+    'permitDetails', 'seizureData', 'records', 'suggestedDepartment'
+  ]);
+  const unmappedFields: Record<string, string> = {};
+  Object.entries(src).forEach(([k, v]) => {
+    if (knownKeys.has(k) || v === undefined || v === null || typeof v === 'object') return;
+    const strV = cleanArabicText(String(v)).trim();
+    if (strV && strV !== '-' && strV !== '0') {
+      unmappedFields[k] = strV;
+    }
+  });
 
   const infoParts = [
     extraMeta.isHandwritten ? 'مستخرج من نص/خط يد' : '',
@@ -465,6 +490,13 @@ function normalizeRecordWithBrainAndSanitizer(
     src.mrzText ? `MRZ: ${String(src.mrzText).replace(/\s+/g, ' ').trim()}` : '',
     src.notes ? cleanArabicText(String(src.notes)) : ''
   ].filter(Boolean);
+
+  const enrichedAdditionalInfo = composeEnrichedAdditionalInfo({
+    existingInfo: infoParts.join(' | ') || `تم الاستخراج من صورة`,
+    unmappedFields,
+    sourceFileName: fileName,
+    entryDate
+  });
 
   return {
     record: {
@@ -488,6 +520,13 @@ function normalizeRecordWithBrainAndSanitizer(
       expiryDate,
       receiveDate,
       exitDate: receiveDate,
+      entryDate,
+      dataEntryDate: entryDate,
+      sourceFileName: fileName,
+      sponsorName,
+      sponsorPhone,
+      sponsorNationalId,
+      sponsorAddress,
       gender,
       profession,
       age,
@@ -499,7 +538,8 @@ function normalizeRecordWithBrainAndSanitizer(
       requestNumber: requestNumber || undefined,
       travelAllowed: /ممنوع|مرفوض|حظر|ضبط/.test(`${statusRaw} ${src.notes || ''}`) ? 'لا' : 'نعم',
       status: statusRaw || (extraMeta.visaDetails?.visaNumber ? 'مؤشر' : 'مستخرج آلياً'),
-      additionalInfo: infoParts.join(' | ') || `تم الاستخراج من صورة ${fileName}`,
+      unmappedFields: Object.keys(unmappedFields).length > 0 ? unmappedFields : undefined,
+      additionalInfo: enrichedAdditionalInfo,
     },
     corrections: allCorrections,
   };
@@ -815,33 +855,7 @@ export async function parseImageDocument(file: File): Promise<ImageExtractionRes
   const rawBase64 = await readFileAsDataUrl(file);
   const { dataUrl: optimizedDataUrl, mimeType } = await resizeImageDataUrl(rawBase64, 1600);
 
-  const isOnline = typeof window === 'undefined' ? true : window.navigator.onLine;
-  if (isOnline) {
-    try {
-      const res = await fetch('/api/gemini/analyze-document-image', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          imageBase64: optimizedDataUrl,
-          mimeType: file.type || mimeType || 'image/jpeg',
-        }),
-      });
-
-      if (res.ok) {
-        const result = await res.json();
-        if (result?.success && result?.parsed) {
-          const mapped = mapAiParsedToResult(result.parsed, result.rawText || '', fileName);
-          if (mapped) {
-            return mapped;
-          }
-        }
-      }
-    } catch (aiErr) {
-      console.warn('AI Vision extraction failed, falling back to local Tesseract OCR:', aiErr);
-    }
-  }
-
-  // البديل المحلي: تحسين التباين + Tesseract OCR ثنائي اللغة + بوابة التحقق الصارمة
+  // التشغيل المباشر على المحرك المحلي المدمج (تحسين التباين + Tesseract OCR ثنائي اللغة + الدماغ المحلي بدون مفتاح)
   try {
     const contrastDataUrl = await enhanceDataUrlForLocalOcr(optimizedDataUrl);
     const ocrRes = await runTesseractOcr(contrastDataUrl, undefined, { skipSyntheticFallback: true });
@@ -863,6 +877,7 @@ export async function parseImageDocument(file: File): Promise<ImageExtractionRes
       const suggestedDepartment: ImageExtractionResult['suggestedDepartment'] =
         country === 'اليمن' ? 'travelers' : 'foreigners';
 
+      const entryDate = getTodayIsoDate();
       const singleRec: ExtractedTravelerData = {
         fullName: strict.fullName,
         firstName: strict.firstName || '',
@@ -879,20 +894,27 @@ export async function parseImageDocument(file: File): Promise<ImageExtractionRes
         birthDate: t.birthDate || '',
         issueDate: t.issueDate || '',
         expiryDate: t.expiryDate || '',
+        entryDate,
+        dataEntryDate: entryDate,
+        sourceFileName: fileName,
         gender: t.gender || '',
         profession: t.profession || '',
         age: t.age || calcAge(t.birthDate),
         travelAllowed: 'نعم',
         status: 'مستخرج محلياً (OCR)',
-        additionalInfo: [
-          t.passportName ? `الاسم بالإنجليزية: ${t.passportName}` : '',
-          t.birthDate ? `الميلاد: ${t.birthDate}` : '',
-          t.profession ? `المهنة: ${t.profession}` : '',
-          t.placeOfIssue ? `جهة الإصدار: ${t.placeOfIssue}` : '',
-          t.expiryDate ? `تاريخ الانتهاء: ${t.expiryDate}` : '',
-        ]
-          .filter(Boolean)
-          .join(' | ') || `تمت القراءة عبر محرك Tesseract OCR من ${fileName}`,
+        additionalInfo: composeEnrichedAdditionalInfo({
+          existingInfo: [
+            t.passportName ? `الاسم بالإنجليزية: ${t.passportName}` : '',
+            t.birthDate ? `الميلاد: ${t.birthDate}` : '',
+            t.profession ? `المهنة: ${t.profession}` : '',
+            t.placeOfIssue ? `جهة الإصدار: ${t.placeOfIssue}` : '',
+            t.expiryDate ? `تاريخ الانتهاء: ${t.expiryDate}` : '',
+          ]
+            .filter(Boolean)
+            .join(' | ') || 'تمت القراءة عبر محرك Tesseract OCR',
+          sourceFileName: fileName,
+          entryDate
+        }),
       };
 
       return {
@@ -1195,22 +1217,32 @@ export function mergeMultiPagePdfImageResults(
     const voucher = voucherPage?.agencyReceipt;
     const enriched = mergedPersons.map(p => {
       const phones = [p.phone, voucher?.clientPhones].filter(Boolean).join(' / ');
-      const extraNotes = [
-        p.additionalInfo,
-        visa?.visaNumber ? `رقم التأشيرة: ${visa.visaNumber}` : '',
-        visa?.applicationNumber ? `رقم الطلب: ${visa.applicationNumber}` : '',
-        visa?.refNumber ? `المرجع: ${visa.refNumber}` : '',
-        visa?.sponsorName ? `الكفيل/صاحب العمل: ${visa.sponsorName}` : '',
-        visa?.validFrom && visa?.validUntil ? `صلاحية التأشيرة: ${visa.validFrom} إلى ${visa.validUntil}` : '',
-        voucher?.agencyName ? `مكتب السفر: ${voucher.agencyName}` : '',
-        voucher?.bondNumber ? `رقم السند: ${voucher.bondNumber}` : '',
-        voucher?.agencyPhone ? `هاتف الوكالة: ${voucher.agencyPhone}` : '',
-      ]
-        .filter(Boolean)
-        .join(' | ');
+      const entryDate = p.entryDate || getTodayIsoDate();
+      const extraNotes = composeEnrichedAdditionalInfo({
+        existingInfo: [
+          p.additionalInfo,
+          visa?.visaNumber ? `رقم التأشيرة: ${visa.visaNumber}` : '',
+          visa?.applicationNumber ? `رقم الطلب: ${visa.applicationNumber}` : '',
+          visa?.refNumber ? `المرجع: ${visa.refNumber}` : '',
+          visa?.sponsorName ? `الكفيل/صاحب العمل: ${visa.sponsorName}` : '',
+          visa?.validFrom && visa?.validUntil ? `صلاحية التأشيرة: ${visa.validFrom} إلى ${visa.validUntil}` : '',
+          voucher?.agencyName ? `مكتب السفر: ${voucher.agencyName}` : '',
+          voucher?.bondNumber ? `رقم السند: ${voucher.bondNumber}` : '',
+          voucher?.agencyPhone ? `هاتف الوكالة: ${voucher.agencyPhone}` : '',
+        ]
+          .filter(Boolean)
+          .join(' | '),
+        unmappedFields: p.unmappedFields,
+        sourceFileName: fileName,
+        entryDate
+      });
 
       return {
         ...p,
+        entryDate,
+        dataEntryDate: entryDate,
+        sourceFileName: fileName,
+        sponsorName: p.sponsorName || visa?.sponsorName || undefined,
         agency: p.agency || voucher?.agencyName || '',
         destination: p.destination || voucher?.destination || '',
         profession: p.profession || visa?.occupation || '',

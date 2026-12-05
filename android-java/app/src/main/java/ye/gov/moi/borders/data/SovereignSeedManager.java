@@ -1,6 +1,7 @@
 package ye.gov.moi.borders.data;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -22,11 +23,74 @@ import ye.gov.moi.borders.engine.RbacManager;
 
 public class SovereignSeedManager {
 
+    private static final String PREFS_NAME = "sovereign_clean_slate_prefs";
+    private static final String KEY_CLEAN_SLATE = "clean_slate_v1";
+    private static final String KEY_AUTO_WIPED = "auto_wipe_20261202_v1";
+
+    public static boolean isCleanSlateMode(Context context) {
+        SharedPreferences prefs = context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        return prefs.getBoolean(KEY_CLEAN_SLATE, false);
+    }
+
+    public static void resetOperationalData(Context context, boolean includeAuditLogs) {
+        Context appCtx = context.getApplicationContext();
+        AppDatabase db = AppDatabase.getInstance(appCtx);
+        db.runInTransaction(() -> {
+            db.travelerDao().deleteAll();
+            db.mofaDao().deleteAllCargo();
+            db.mofaDao().deleteAllLegs();
+            db.mofaDao().deleteAllBeneficiaries();
+            db.mofaDao().deleteAllRequests();
+
+            db.modulesDao().deleteAllSeizures();
+            db.modulesDao().deleteAllMigrants();
+            db.modulesDao().deleteAllRefugees();
+            db.modulesDao().deleteAllForeigners();
+            db.modulesDao().deleteAllPermits();
+            db.modulesDao().deleteAllCitizenshipCases();
+            db.modulesDao().deleteAllCompanies();
+            db.modulesDao().deleteAllCorrespondences();
+            db.modulesDao().deleteAllMovements();
+            db.modulesDao().deleteAllReports();
+
+            db.securityOperationsDao().deleteAllPreEntryPermits();
+            db.securityOperationsDao().deleteAllQrEvents();
+            db.securityOperationsDao().deleteAllSponsorCards();
+            db.securityOperationsDao().deleteAllHeldPassports();
+            db.securityOperationsDao().deleteAllShifts();
+
+            db.brainDao().deleteNonFoundationalRules();
+            db.brainDao().deleteAllMappings();
+            db.brainDao().deleteAllHandwriting();
+            db.brainDao().clearChat();
+
+            if (includeAuditLogs) {
+                db.userAndAuditDao().deleteAllAuditLogs();
+            }
+        });
+        db.checkpointWal();
+
+        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_CLEAN_SLATE, true)
+            .putBoolean(KEY_AUTO_WIPED, true)
+            .apply();
+    }
+
+    public static void ensureInitialCleanSlateReset(Context context) {
+        Context appCtx = context.getApplicationContext();
+        SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        if (!prefs.getBoolean(KEY_AUTO_WIPED, false)) {
+            resetOperationalData(appCtx, true);
+        }
+    }
+
     public static String nowIso() {
         return new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(new Date());
     }
 
     public static void seedIfNeeded(Context context) {
+        ensureInitialCleanSlateReset(context);
         AppDatabase db = AppDatabase.getInstance(context);
         String now = nowIso();
 
@@ -115,6 +179,10 @@ public class SovereignSeedManager {
             facts.add(makeFact("fact-2", "تصنيف الشحن الجوي", "اختصار AWB# يشير إلى بوليصة الشحن الجوي للبضائع والطرود الإغاثية ولا يُعامل كرقم جواز سفر.", "AWB", "بوليصة شحن جوي", "mofa_visas", now));
             facts.add(makeFact("fact-3", "حالة التأشيرات", "مؤشر تعني صدور التأشيرة وإكمال الإجراء، بينما مرتجع تعني إعادة المعاملة من السفارة لوجود ملاحظة أو سبب إرتجاع.", "Issued", "مؤشر", "traveler", now));
             db.brainDao().insertFactsIfAbsent(facts);
+        }
+
+        if (isCleanSlateMode(context)) {
+            return;
         }
 
         if (db.securityOperationsDao().countPreEntryPermits() == 0) {

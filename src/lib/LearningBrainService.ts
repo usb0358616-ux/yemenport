@@ -113,6 +113,21 @@ export interface BrainChatAttachmentSummary {
   category?: string;
 }
 
+export interface BrainBatchFileAnalysis {
+  fileId: string;
+  fileName: string;
+  fileType: string;
+  suggestedCategory: string;
+  suggestedModuleLabel: string;
+  reason: string;
+  recordsCount: number;
+  rejectedCount?: number;
+  isMofaRequest?: boolean;
+  deposited?: boolean;
+  addedCount?: number;
+  updatedCount?: number;
+}
+
 export interface BrainChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -139,6 +154,8 @@ export interface BrainChatMessage {
     saved?: boolean;
   };
   attachment?: BrainChatAttachmentSummary;
+  attachments?: BrainChatAttachmentSummary[];
+  batchAnalyses?: BrainBatchFileAnalysis[];
   mode?: 'gemini' | 'local';
 }
 
@@ -920,6 +937,14 @@ class LocalLearningBrain {
       }
       return m;
     });
+    this.save({ silentEvent: true });
+    return this.memory.conversations;
+  }
+
+  updateBatchMessageAnalyses(msgId: string, batchAnalyses: BrainBatchFileAnalysis[]): BrainChatMessage[] {
+    this.memory.conversations = (this.memory.conversations || []).map(m =>
+      m.id === msgId ? { ...m, batchAnalyses } : m
+    );
     this.save({ silentEvent: true });
     return this.memory.conversations;
   }

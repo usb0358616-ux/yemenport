@@ -20,9 +20,13 @@ import {
   isStrictValidPersonRecord
 } from './nameSanitizer';
 import { brain } from './LearningBrainService';
+import { getTodayIsoDate, composeEnrichedAdditionalInfo } from './unifiedRecordFields';
+import { formatParsedDate } from './dateUtils';
+import type { RejectedImportRow } from './rawSheetInspector';
 
 export type { ExtractedTravelerData };
-export { toWesternDigits, sanitizeExtractedArabicName, extractAndValidatePersonName };
+export type { RejectedImportRow };
+export { toWesternDigits, sanitizeExtractedArabicName, extractAndValidatePersonName, formatParsedDate };
 
 // Configure local worker strictly offline
 if (typeof window !== 'undefined') {
@@ -112,49 +116,6 @@ function isSummaryOrTotalRow(values: any[]): boolean {
     /\b(اجمالي العدد|إجمالي العدد|الاجمالي العام|الإجمالي العام|إجمالي المركز|اجمالي مركز|إجماليات السنة|grand total)\b/i.test(joined);
 }
 
-// Convert Excel serial dates, Date objects, or text dates to YYYY-MM-DD
-export function formatParsedDate(val: any): string {
-  if (val === undefined || val === null || val === '') return '';
-  if (val instanceof Date && !isNaN(val.getTime())) {
-    return val.toISOString().split('T')[0];
-  }
-
-  // Handle numeric Excel 1900 serial date (e.g. 46295 or "46295.0" -> 2026-09-30)
-  if (typeof val === 'number' && val >= 20000 && val <= 80000) {
-    const serial = Math.floor(val);
-    const utcDate = new Date(Math.round((serial - 25569) * 86400 * 1000));
-    if (!isNaN(utcDate.getTime())) return utcDate.toISOString().split('T')[0];
-  }
-
-  const str = toWesternDigits(String(val)).trim();
-  if (/^\d{5}(\.\d+)?$/.test(str)) {
-    const num = Number(str);
-    if (num >= 20000 && num <= 80000) {
-      const serial = Math.floor(num);
-      const utcDate = new Date(Math.round((serial - 25569) * 86400 * 1000));
-      if (!isNaN(utcDate.getTime())) return utcDate.toISOString().split('T')[0];
-    }
-  }
-
-  // Match standard YYYY-MM-DD or DD/MM/YYYY
-  const isoMatch = str.match(/(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
-  if (isoMatch) {
-    const y = isoMatch[1];
-    const m = isoMatch[2].padStart(2, '0');
-    const d = isoMatch[3].padStart(2, '0');
-    return `${y}-${m}-${d}`;
-  }
-  const dmyMatch = str.match(/(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/);
-  if (dmyMatch) {
-    const d = dmyMatch[1].padStart(2, '0');
-    const m = dmyMatch[2].padStart(2, '0');
-    const y = dmyMatch[3];
-    return `${y}-${m}-${d}`;
-  }
-  return str;
-}
-
-// Parse RFC-4180 CSV text cleanly so leading zeros (e.g. "09795837") are never stripped
 function parseCsvToRows(text: string): string[][] {
   const cleanText = text.replace(/^\uFEFF/, '');
   const rows: string[][] = [];
@@ -542,10 +503,15 @@ export async function parseExcelLocally(
       if (vr4) vettingParts.push(`العائدين: ${vr4}`);
 
       const explicitNotes = cleanArabicText(readStr(rowArr, 'notes'));
-      let unmappedFormatted = '';
+      const entryDate = formatParsedDate(readRaw(rowArr, 'entryDate')) || getTodayIsoDate();
+      const sponsorName = cleanArabicText(readStr(rowArr, 'sponsorName')) || undefined;
+      const sponsorPhoneRaw = toWesternDigits(readStr(rowArr, 'sponsorPhone')).replace(/\.0+$/, '').trim();
+      const sponsorPhone = sponsorPhoneRaw || undefined;
+      const sponsorNationalId = toWesternDigits(readStr(rowArr, 'sponsorNationalId')).replace(/\.0+$/, '').trim() || undefined;
+      const sponsorAddress = cleanArabicText(readStr(rowArr, 'sponsorAddress')) || undefined;
+
       let unmapped: Record<string, string> | undefined;
       if (unmappedIndices.length > 0) {
-        const parts: string[] = [];
         for (const c of unmappedIndices) {
           const val = rowArr[c];
           if (val === undefined || val === null) continue;
@@ -553,17 +519,15 @@ export async function parseExcelLocally(
           if (strVal === '' || strVal === '-' || strVal === '0') continue;
           if (!unmapped) unmapped = {};
           unmapped[headers[c]] = strVal;
-          parts.push(`${headers[c]}: ${strVal}`);
         }
-        if (parts.length > 0) unmappedFormatted = parts.join(' | ');
       }
 
-      let cumulativeAdditionalInfo = explicitNotes;
-      if (unmappedFormatted) {
-        cumulativeAdditionalInfo = cumulativeAdditionalInfo
-          ? `${cumulativeAdditionalInfo} | ${unmappedFormatted}`
-          : unmappedFormatted;
-      }
+      const cumulativeAdditionalInfo = composeEnrichedAdditionalInfo({
+        existingInfo: explicitNotes,
+        unmappedFields: unmapped,
+        sourceFileName: file.name,
+        entryDate
+      });
 
       results.push({
         serialNumber,
@@ -595,6 +559,13 @@ export async function parseExcelLocally(
         agency,
         receiveDate,
         exitDate: receiveDate,
+        entryDate,
+        dataEntryDate: entryDate,
+        sourceFileName: file.name,
+        sponsorName,
+        sponsorPhone,
+        sponsorNationalId,
+        sponsorAddress,
         travelAllowed,
         status: status || (travelAllowed === 'لا' ? 'مرفوض' : 'معتمد'),
         returnReason,
@@ -1026,35 +997,52 @@ export function extractPdfReportSummary(
 
 /**
  * 2. Parse PDF files locally using pdfjs-dist with Viewport-Rotation & RTL-aware Column & Name Extraction
+/**
+ * قراءة ملف PDF محلياً وإرجاع السجلات الصالحة مع قائمة الصفوف المستبعدة/الناقصة
  */
-export async function parsePdfLocally(file: File): Promise<ExtractedTravelerData[]> {
+export async function parsePdfWithDetails(
+  file: File
+): Promise<{ records: ExtractedTravelerData[]; rejectedRows: RejectedImportRow[] }> {
   const buffer = await file.arrayBuffer();
   const { numPages, docText, fullDocumentLines, structuredLines } = await extractStructuredPdfPages(buffer);
   const extractedRecords: ExtractedTravelerData[] = [];
+  const skippedRows: RejectedImportRow[] = [];
 
   // Strategy 0: Check for Agency Summary, Courier Transit Memo, Permits, or Official Memos first
   const reportCheck = extractPdfReportSummary(docText, structuredLines, file.name);
   if (reportCheck.isReportDocument && reportCheck.reportRecord) {
     const rec = reportCheck.reportRecord;
     const dept = rec.detectedDepartment || 'reports';
-    return [
-      {
-        ...rec,
-        firstName: rec.fullName || rec.title,
-        lastName: '',
-        idNumber: '',
-        idType: rec.type || 'تقرير / إرسالية',
-        country: 'اليمن',
-        travelAllowed: 'نعم',
-        detectedDepartment: dept,
-        detectionReason: rec.description,
-        rawSource: `مستند PDF (${numPages} صفحة)`
-      } as ExtractedTravelerData
-    ];
+    const entryDate = getTodayIsoDate();
+    return {
+      records: [
+        {
+          ...rec,
+          firstName: rec.fullName || rec.title,
+          lastName: '',
+          idNumber: '',
+          idType: rec.type || 'تقرير / إرسالية',
+          country: 'اليمن',
+          travelAllowed: 'نعم',
+          entryDate,
+          dataEntryDate: entryDate,
+          sourceFileName: file.name,
+          additionalInfo: composeEnrichedAdditionalInfo({
+            existingInfo: rec.additionalInfo,
+            sourceFileName: file.name,
+            entryDate
+          }),
+          detectedDepartment: dept,
+          detectionReason: rec.description,
+          rawSource: `مستند PDF (${numPages} صفحة)`
+        } as ExtractedTravelerData
+      ],
+      rejectedRows: []
+    };
   }
 
   // Strategy A: Column-aware PDF table extraction (maps rows by X-coordinate under detected headers + Qawafel block headers)
-  const columnAwareRecords = extractFromPdfColumnTables(structuredLines);
+  const columnAwareRecords = extractFromPdfColumnTables(structuredLines, skippedRows, file.name);
   for (const cr of columnAwareRecords) {
     if (!extractedRecords.some(r => r.idNumber === cr.idNumber && r.idNumber !== '' && !cr.idNumber.startsWith('PDF-'))) {
       extractedRecords.push(cr);
@@ -1085,23 +1073,42 @@ export async function parsePdfLocally(file: File): Promise<ExtractedTravelerData
     }
   }
 
-  // Strategy D: If scanned PDF with no embedded text layer and zero extracted records, return empty array
-  // so CentralImportCenter can render pages to images and invoke Vision / Tesseract OCR instead of creating fake SCAN-xP rows.
-
-  // Automatic Department Detection on PDF text & records
+  const defaultEntryDate = getTodayIsoDate();
   if (extractedRecords.length > 0) {
     const detection = detectSuggestedDepartment(extractedRecords, docText + ' ' + file.name, []);
     for (const r of extractedRecords) {
+      const recEntryDate = r.entryDate || defaultEntryDate;
+      r.entryDate = recEntryDate;
+      r.dataEntryDate = r.dataEntryDate || recEntryDate;
+      r.sourceFileName = r.sourceFileName || file.name;
+      r.additionalInfo = composeEnrichedAdditionalInfo({
+        existingInfo: r.additionalInfo,
+        unmappedFields: r.unmappedFields,
+        sourceFileName: file.name,
+        entryDate: recEntryDate
+      });
       r.detectedDepartment = detection.suggestedDepartment;
       r.detectionReason = detection.reason;
     }
   }
 
-  return extractedRecords;
+  return {
+    records: extractedRecords,
+    rejectedRows: skippedRows
+  };
+}
+
+export async function parsePdfLocally(file: File): Promise<ExtractedTravelerData[]> {
+  const { records } = await parsePdfWithDetails(file);
+  return records;
 }
 
 // Extract records when a PDF page contains an explicit header row with column X coordinates
-function extractFromPdfColumnTables(lines: PdfStructuredLine[]): ExtractedTravelerData[] {
+function extractFromPdfColumnTables(
+  lines: PdfStructuredLine[],
+  skippedRows?: RejectedImportRow[],
+  sourceFileName = 'document.pdf'
+): ExtractedTravelerData[] {
   const results: ExtractedTravelerData[] = [];
 
   let activePlan: {
@@ -1199,11 +1206,51 @@ function extractFromPdfColumnTables(lines: PdfStructuredLine[]): ExtractedTravel
     const idCandidate = (idMatch ? idMatch[1] : idRaw.replace(/\s+/g, '')) || validated.extractedEmbeddedId || '';
     const idNumber = isValidPassportOrDocNumber(idCandidate) ? idCandidate.replace(/\s+/g, '') : '';
 
-    if (!fullName || !idNumber) continue;
-    if (/^(الاسم|الإسم|اسم المسافر|الاسم الكامل|الاسم الرباعي)$/.test(fullName)) continue;
-
     const { firstName, secondName, thirdName, fourthName, lastName } = splitFullNameParts(fullName);
-    if (!firstName) continue;
+
+    if (!fullName || !idNumber || !firstName || /^(الاسم|الإسم|اسم المسافر|الاسم الكامل|الاسم الرباعي)$/.test(fullName)) {
+      const hasMeaningfulRaw =
+        (rawName && rawName.length >= 3 && !/^(الاسم|الإسم|اسم المسافر|م|الرقم|رقم الجواز)/.test(rawName)) ||
+        (idRaw && idRaw.length >= 4);
+      if (skippedRows && hasMeaningfulRaw) {
+        const rawCells: Record<string, string> = {};
+        for (let c = 0; c < activePlan.headerCells.length; c++) {
+          const hLabel = normalizeCrystalArabicText(activePlan.headerCells[c].text || '') || `عمود_${c + 1}`;
+          const cellVal = normalizeCrystalArabicText(colValues[c] || '');
+          if (cellVal) rawCells[hLabel] = cellVal;
+        }
+        const reasons: string[] = [];
+        if (!fullName || !firstName) reasons.push(validated.rejectionReason || 'الاسم غير مكتمل أو مدمج مع نصوص أخرى');
+        if (!idNumber) reasons.push(idRaw ? `رقم الوثيقة غير صالح (${idRaw})` : 'رقم الجواز / الوثيقة مفقود');
+        const entryDateVal = formatParsedDate(toWesternDigits(readCol('entryDate'))) || getTodayIsoDate();
+        skippedRows.push({
+          id: `pdf-rej-${line.pageNum}-${i}`,
+          rowIndex: i + 1,
+          reasons,
+          rawCells,
+          partialRecord: {
+            fullName: rawName || fullName,
+            firstName: rawName || '',
+            idNumber: idNumber || idRaw,
+            country: readCol('country') || 'اليمن',
+            destination: readCol('destination'),
+            center: readCol('center') || blockCenter,
+            agency: readCol('agency') || blockAgency,
+            exitDate: formatParsedDate(toWesternDigits(readCol('receiveDate'))) || blockBatchDate,
+            entryDate: entryDateVal,
+            dataEntryDate: entryDateVal,
+            sourceFileName,
+            sponsorName: readCol('sponsorName') || '',
+            additionalInfo: composeEnrichedAdditionalInfo({
+              existingInfo: `مستبعد من صفحة PDF #${line.pageNum}: ${lineNorm.slice(0, 120)}`,
+              sourceFileName,
+              entryDate: entryDateVal
+            })
+          }
+        });
+      }
+      continue;
+    }
 
     const country = readCol('country') || 'اليمن';
     const destination = readCol('destination');
@@ -1215,8 +1262,25 @@ function extractFromPdfColumnTables(lines: PdfStructuredLine[]): ExtractedTravel
     const phone = toWesternDigits(readCol('phone'));
     const serialNumber = toWesternDigits(readCol('serialNumber')).replace(/[^\d]/g, '');
     const receiveDate = formatParsedDate(toWesternDigits(readCol('receiveDate'))) || blockBatchDate;
+    const entryDate = formatParsedDate(toWesternDigits(readCol('entryDate'))) || getTodayIsoDate();
+    const sponsorName = readCol('sponsorName') || undefined;
+    const sponsorPhone = toWesternDigits(readCol('sponsorPhone')).trim() || undefined;
+    const sponsorNationalId = toWesternDigits(readCol('sponsorNationalId')).trim() || undefined;
+    const sponsorAddress = readCol('sponsorAddress') || undefined;
     const requestNumber = readCol('requestNumber') || blockBatchNumber;
     const notes = readCol('notes');
+
+    // Collect unmapped PDF table columns
+    const matchedColIndices = new Set<number>(Object.values(activePlan.colByField).filter((v): v is number => v !== undefined));
+    let unmappedFields: Record<string, string> | undefined;
+    for (let c = 0; c < activePlan.headerCells.length; c++) {
+      if (matchedColIndices.has(c)) continue;
+      const val = normalizeCrystalArabicText(colValues[c] || '').trim();
+      if (!val || val === '-' || val === '0') continue;
+      const colLabel = normalizeCrystalArabicText(activePlan.headerCells[c].text || '') || `عمود_${c + 1}`;
+      if (!unmappedFields) unmappedFields = {};
+      unmappedFields[colLabel] = val;
+    }
 
     let travelAllowed: 'نعم' | 'لا' = 'نعم';
     if (/ممنوع|مرفوض|حظر|مرتجع|إرجاع|معمم/.test(`${status} ${returnReason} ${notes} ${line.text}`)) {
@@ -1244,9 +1308,16 @@ function extractFromPdfColumnTables(lines: PdfStructuredLine[]): ExtractedTravel
       phone,
       receiveDate,
       exitDate: receiveDate,
+      entryDate,
+      dataEntryDate: entryDate,
+      sponsorName,
+      sponsorPhone,
+      sponsorNationalId,
+      sponsorAddress,
       travelAllowed,
       status: status || (travelAllowed === 'لا' ? 'مرتجع / مرفوض' : 'مؤشر'),
       additionalInfo: notes,
+      unmappedFields,
       rawSource: `جدول PDF (صفحة ${line.pageNum})`
     });
   }
@@ -1294,8 +1365,13 @@ function extractFromFormText(text: string, lines: string[]): ExtractedTravelerDa
   const destination = getMatch(/(?:الوجهة|جهة السفر|الدولة المقصودة|جهة القدوم|جهة المغادرة)[\s:：]+([^\n\r\|]{2,40})/i);
   const visitReason = getMatch(/(?:سبب الزيارة|الغرض من السفر|نوع التأشيرة|التأشيرة|المهنة)[\s:：]+([^\n\r\|]{2,40})/i);
   const center = getMatch(/(?:المركز|المنفذ|نقطة العبور|ميناء الدخول)[\s:：]+([^\n\r\|]{2,40})/i);
-  const agency = getMatch(/(?:الوكالة|إسم الوكالة|اسم الوكالة|شركة السفر|الكفيل|جهة العمل)[\s:：]+([^\n\r\|]{2,40})/i);
+  const agency = getMatch(/(?:الوكالة|إسم الوكالة|اسم الوكالة|شركة السفر|جهة العمل)[\s:：]+([^\n\r\|]{2,40})/i);
+  const sponsorName = getMatch(/(?:اسم الكفيل|الكفيل المحلي|الكفيل|اسم الضامن|الضامن)[\s:：]+([^\n\r\|]{2,50})/i) || undefined;
+  const sponsorPhone = toWesternDigits(getMatch(/(?:هاتف الكفيل|جوال الكفيل|رقم الكفيل|هاتف الضامن)[\s:：]+([0-9\+\-\s]{7,20})/i)).trim() || undefined;
+  const sponsorNationalId = toWesternDigits(getMatch(/(?:رقم هوية الكفيل|هوية الكفيل|بطاقة الكفيل|هوية الضامن)[\s:：]+([0-9A-Za-z\-]{5,20})/i)).trim() || undefined;
+  const sponsorAddress = getMatch(/(?:عنوان الكفيل|سكن الكفيل|عنوان الضامن)[\s:：]+([^\n\r\|]{2,60})/i) || undefined;
   const receiveDate = formatParsedDate(getMatch(/(?:تاريخ الاستلام|تاريخ الخروج|تاريخ السفر|تاريخ العبور|التاريخ)[\s:：]+([^\n\r\|]{6,25})/i));
+  const entryDate = formatParsedDate(getMatch(/(?:تاريخ الإدخال|تاريخ الادخال|تاريخ القيد|تاريخ التسجيل)[\s:：]+([^\n\r\|]{6,25})/i)) || getTodayIsoDate();
   const officer = getMatch(/(?:ضابط التحقيق|المحقق|المستلم|ضابط الجوازات)[\s:：]+([^\n\r\|]{2,40})/i);
   const statusMatch = getMatch(/(?:الحالة|القرار|حالة السفر|قرار السفر)[\s:：]+([^\n\r\|]{2,40})/i);
 
@@ -1310,12 +1386,25 @@ function extractFromFormText(text: string, lines: string[]): ExtractedTravelerDa
   // Extract explicit notes / remarks
   const explicitNotes = getMatch(/(?:معلومات إضافية|معلومات اضافية|ملاحظات|ملاحظات عامة|تفاصيل)[\s:：]+([^\n\r]{2,120})/i);
 
-  // Collect any informative leftover lines (like sponsor, employer, additional metadata)
+  // Collect any informative leftover lines or unrecognized Key: Value pairs
   const additionalLines: string[] = [];
   if (explicitNotes) additionalLines.push(`ملاحظات: ${explicitNotes}`);
+  const unmappedFields: Record<string, string> = {};
 
-  const extraKeywords = ['كفيل', 'جهة العمل', 'رقم الطلب', 'تاريخ الميلاد', 'المهنة', 'المرفقات', 'رقم القيد'];
+  const extraKeywords = ['جهة العمل', 'رقم الطلب', 'تاريخ الميلاد', 'المهنة', 'المرفقات', 'رقم القيد'];
   for (const line of lines) {
+    const kvMatch = line.match(/^([^:：]{2,35})[:：]\s*(.+)$/);
+    if (kvMatch) {
+      const k = cleanArabicText(kvMatch[1]);
+      const v = cleanArabicText(kvMatch[2]);
+      if (
+        k &&
+        v &&
+        !/^(الاسم|رقم الجواز|رقم الهوية|الجنسية|المحافظة|الهاتف|الجوال|الوجهة|المركز|المنفذ|الوكالة|الكفيل|اسم الكفيل|هاتف الكفيل|عنوان الكفيل|هوية الكفيل|تاريخ الإدخال|الحالة)$/.test(k)
+      ) {
+        unmappedFields[k] = v;
+      }
+    }
     for (const kw of extraKeywords) {
       if (line.includes(kw) && !additionalLines.some(al => al.includes(line))) {
         additionalLines.push(line);
@@ -1343,10 +1432,17 @@ function extractFromFormText(text: string, lines: string[]): ExtractedTravelerDa
     center,
     agency,
     receiveDate,
+    entryDate,
+    dataEntryDate: entryDate,
+    sponsorName,
+    sponsorPhone,
+    sponsorNationalId,
+    sponsorAddress,
     travelAllowed,
     status: statusMatch || (travelAllowed === 'لا' ? 'ممنوع من السفر' : 'مسموح بالعبور'),
     investigatingOfficer: officer,
     vettingResult: vetting,
+    unmappedFields: Object.keys(unmappedFields).length > 0 ? unmappedFields : undefined,
     additionalInfo
   };
 }
@@ -1510,8 +1606,13 @@ export function reconcileWithDatabase(
 
       checkDiff('destination', 'الوجهة', data.destination);
       checkDiff('center', 'المركز / المنفذ', data.center);
-      checkDiff('agency', 'الوكالة / الكفيل', data.agency);
+      checkDiff('agency', 'الوكالة / جهة العمل', data.agency);
       checkDiff('receiveDate', 'تاريخ الاستلام', data.receiveDate);
+      checkDiff('entryDate', 'تاريخ الإدخال', data.entryDate);
+      checkDiff('sponsorName', 'اسم الكفيل', data.sponsorName);
+      checkDiff('sponsorPhone', 'هاتف الكفيل', data.sponsorPhone);
+      checkDiff('sponsorNationalId', 'رقم هوية الكفيل', data.sponsorNationalId);
+      checkDiff('sponsorAddress', 'عنوان الكفيل', data.sponsorAddress);
       checkDiff('travelAllowed', 'قرار السفر', data.travelAllowed);
       checkDiff('status', 'الحالة', data.status);
       checkDiff('returnReason', 'سبب الارتجاع', data.returnReason);

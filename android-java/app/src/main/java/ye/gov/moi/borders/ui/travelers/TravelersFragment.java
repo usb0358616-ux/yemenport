@@ -29,8 +29,10 @@ import ye.gov.moi.borders.data.AppDatabase;
 import ye.gov.moi.borders.data.SovereignSeedManager;
 import ye.gov.moi.borders.data.entity.TravelerEntity;
 import ye.gov.moi.borders.data.entity.UserEntity;
+import ye.gov.moi.borders.engine.IdentityForensicsEngine;
 import ye.gov.moi.borders.engine.NameSanitizer;
 import ye.gov.moi.borders.engine.RbacManager;
+import ye.gov.moi.borders.engine.UnifiedRecordUtils;
 import ye.gov.moi.borders.engine.WatchlistGuard;
 import ye.gov.moi.borders.ui.imports.UnifiedImportActivity;
 
@@ -149,6 +151,14 @@ public class TravelersFragment extends Fragment {
         TextInputEditText etCenter = form.findViewById(R.id.etFormCenter);
         TextInputEditText etAgency = form.findViewById(R.id.etFormAgency);
         TextInputEditText etDest = form.findViewById(R.id.etFormDestination);
+        TextInputEditText etEntryDate = form.findViewById(R.id.etFormEntryDate);
+        TextInputEditText etSponsorName = form.findViewById(R.id.etFormSponsorName);
+        TextInputEditText etSponsorPhone = form.findViewById(R.id.etFormSponsorPhone);
+        TextInputEditText etSponsorNationalId = form.findViewById(R.id.etFormSponsorNationalId);
+        TextInputEditText etSponsorAddress = form.findViewById(R.id.etFormSponsorAddress);
+        TextInputEditText etAdditionalInfo = form.findViewById(R.id.etFormAdditionalInfo);
+
+        etEntryDate.setText(UnifiedRecordUtils.todayIsoDate());
 
         new AlertDialog.Builder(requireContext())
             .setTitle("إضافة سجل مسافر موثق")
@@ -167,6 +177,18 @@ public class TravelersFragment extends Fragment {
                     return;
                 }
 
+                String spId = etSponsorNationalId.getText() == null ? "" : etSponsorNationalId.getText().toString().trim();
+                IdentityForensicsEngine.IdAuditResult spIdCheck = IdentityForensicsEngine.inspectNationalId000(spId);
+                if (spIdCheck.isSuspicious000) {
+                    Toast.makeText(requireContext(), "تحذير أمني (الكفيل): " + spIdCheck.reason, Toast.LENGTH_LONG).show();
+                    return;
+                }
+
+                String entryDate = UnifiedRecordUtils.resolveEntryDate(
+                    etEntryDate.getText() == null ? "" : etEntryDate.getText().toString()
+                );
+                String rawInfo = etAdditionalInfo.getText() == null ? "" : etAdditionalInfo.getText().toString().trim();
+
                 TravelerEntity t = new TravelerEntity();
                 t.id = "trv-" + UUID.randomUUID().toString().substring(0, 12);
                 t.fullName = nameRes.fullName;
@@ -180,6 +202,11 @@ public class TravelersFragment extends Fragment {
                 t.center = etCenter.getText() == null ? "" : etCenter.getText().toString().trim();
                 t.agency = etAgency.getText() == null ? "" : etAgency.getText().toString().trim();
                 t.destination = etDest.getText() == null ? "" : etDest.getText().toString().trim();
+                t.entryDate = entryDate;
+                t.sponsorName = etSponsorName.getText() == null ? "" : etSponsorName.getText().toString().trim();
+                t.sponsorPhone = etSponsorPhone.getText() == null ? "" : etSponsorPhone.getText().toString().trim();
+                t.sponsorNationalId = spId;
+                t.sponsorAddress = etSponsorAddress.getText() == null ? "" : etSponsorAddress.getText().toString().trim();
                 t.travelAllowed = "نعم";
                 t.status = "مؤشر";
                 t.createdAt = SovereignSeedManager.nowIso();
@@ -187,10 +214,14 @@ public class TravelersFragment extends Fragment {
 
                 AppDatabase.DB_EXECUTOR.execute(() -> {
                     List<WatchlistGuard.WatchlistHit> hits = WatchlistGuard.checkPersonOffline(requireContext(), t.idNumber, t.fullName);
+                    String baseNotes = rawInfo;
                     if (!hits.isEmpty()) {
                         t.travelAllowed = "لا";
-                        t.additionalInfo = "تنبيه تلقائي: " + hits.get(0).level + " - " + hits.get(0).reason;
+                        String alertNote = "تنبيه تلقائي: " + hits.get(0).level + " - " + hits.get(0).reason;
+                        baseNotes = baseNotes.isEmpty() ? alertNote : (baseNotes + "\n" + alertNote);
                     }
+                    t.additionalInfo = UnifiedRecordUtils.composeEnrichedAdditionalInfo(baseNotes, t.sourceFileName, t.entryDate, null);
+
                     AppDatabase.getInstance(requireContext()).travelerDao().upsert(t);
                     UserEntity user = RbacManager.getCurrentUserSync(requireContext());
                     if (user != null) {

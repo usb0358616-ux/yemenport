@@ -22,6 +22,7 @@ import {
   syncAllModulesWithFirestore,
   syncUploadBatchChunked,
   UploadBatchSummary,
+  wipeOperationalFirestoreCollections,
 } from '../lib/firebaseSyncService';
 import { SOVEREIGN_KV_CHANGED_EVENT } from '../lib/sovereignStorageBackend';
 
@@ -49,6 +50,7 @@ interface FirebaseContextValue {
   signInWithGoogle: () => Promise<User | null>;
   signOutFirebase: () => Promise<void>;
   syncNow: (options?: { auto?: boolean }) => Promise<FullSyncResult | null>;
+  wipeCloudOperationalData: () => Promise<{ deletedDocs: number; collectionsCleared: number } | null>;
   uploadLargeBatch: (params: {
     fileName: string;
     fileType: string;
@@ -241,27 +243,32 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     const meta = getStoredSyncMeta();
     const lastSyncMs = meta.lastSyncAt ? Date.parse(meta.lastSyncAt) || 0 : 0;
-    const shouldRunFullAutoSync = !lastSyncMs || Date.now() - lastSyncMs > AUTO_SYNC_MIN_INTERVAL_MS;
+    const shouldRunFullAutoSync =
+      !meta.skipAutoPullAfterReset && (!lastSyncMs || Date.now() - lastSyncMs > AUTO_SYNC_MIN_INTERVAL_MS);
 
     if (shouldRunFullAutoSync) {
       void syncNow({ auto: true });
     }
 
     unsubRealtimeRef.current();
-    unsubRealtimeRef.current = subscribeToRealtimeCoreModules(
-      firebaseUser,
-      () => {
-        setLastSyncAt(new Date().toISOString());
-      },
-      err => {
-        if (isQuotaExceededError(err)) {
-          handleQuotaInterruption();
-        } else {
-          setLastError(err.message);
-          setSyncState('error');
+    if (!meta.skipAutoPullAfterReset) {
+      unsubRealtimeRef.current = subscribeToRealtimeCoreModules(
+        firebaseUser,
+        () => {
+          setLastSyncAt(new Date().toISOString());
+        },
+        err => {
+          if (isQuotaExceededError(err)) {
+            handleQuotaInterruption();
+          } else {
+            setLastError(err.message);
+            setSyncState('error');
+          }
         }
-      }
-    );
+      );
+    } else {
+      unsubRealtimeRef.current = () => {};
+    }
 
     return () => {
       unsubRealtimeRef.current();
@@ -375,6 +382,38 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [handleQuotaInterruption]
   );
 
+  const wipeCloudOperationalData = useCallback(async () => {
+    const user = auth.currentUser;
+    if (!user || !user.emailVerified) return null;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      toast.warning('الجهاز غير متصل بالإنترنت — تم تصفير البيانات محلياً فقط');
+      return null;
+    }
+    if (isFirestoreQuotaBlocked()) {
+      handleQuotaInterruption();
+      return null;
+    }
+    setSyncState('syncing');
+    try {
+      const res = await wipeOperationalFirestoreCollections(user, info => {
+        setSyncProgress({ module: info.currentModule, percent: info.percent });
+      });
+      setLastSyncAt(new Date().toISOString());
+      setSyncProgress(null);
+      setSyncState('synced');
+      return res;
+    } catch (err: any) {
+      setSyncProgress(null);
+      if (isQuotaExceededError(err)) {
+        handleQuotaInterruption();
+      } else {
+        setLastError(err?.message || 'تعذر تصفير البيانات السحابية');
+        setSyncState('error');
+      }
+      return null;
+    }
+  }, [handleQuotaInterruption]);
+
   return (
     <FirebaseContext.Provider
       value={{
@@ -395,6 +434,7 @@ export const FirebaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         signInWithGoogle,
         signOutFirebase,
         syncNow,
+        wipeCloudOperationalData,
         uploadLargeBatch,
       }}
     >

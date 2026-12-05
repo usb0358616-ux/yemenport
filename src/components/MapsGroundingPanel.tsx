@@ -65,11 +65,6 @@ export const MapsGroundingModal: React.FC<MapsGroundingModalProps> = ({
       return;
     }
 
-    if (!navigator.onLine) {
-      setOfflineError('أنت تعمل حالياً في الوضع المحلي (بدون إنترنت). الخرائط الحية تتطلب الاتصال بالإنترنت؛ بقية وحدات النظام تعمل كالمعتاد.');
-      return;
-    }
-
     setOfflineError('');
     setLoading(true);
     try {
@@ -79,10 +74,10 @@ export const MapsGroundingModal: React.FC<MapsGroundingModalProps> = ({
         setResultText(res.text);
         setSources(res.sources);
       } else {
-        setOfflineError(res.error || 'تعذر جلب بيانات الخرائط من الخادم');
+        setOfflineError(res.error || 'تعذر تنفيذ الاستعلام الجغرافي');
       }
     } catch {
-      setOfflineError('تعذر الاتصال بخادم الاستعلام الجغرافي');
+      setOfflineError('تعذر تنفيذ الاستعلام الجغرافي المحلي');
     } finally {
       setLoading(false);
     }
@@ -97,7 +92,7 @@ export const MapsGroundingModal: React.FC<MapsGroundingModalProps> = ({
             <span>{contextTitle}</span>
           </DialogTitle>
           <DialogDescription className="text-xs">
-            تحقق ميداني من المسافات وخطوط السير والمنافذ السيادية ومراكز الإيواء مع روابط خرائط Google الموثقة (يعمل عند الاتصال ولا يؤثر على وضع أوفلاين).
+            حساب محلي فوري للمسافات وخطوط السير والمنافذ السيادية ومراكز الإيواء مع روابط خرائط Google المفتوحة (يعمل أوفلاين وأونلاين بدون أي مفتاح).
           </DialogDescription>
         </DialogHeader>
 

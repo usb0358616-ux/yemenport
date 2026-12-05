@@ -17,8 +17,36 @@ export const OFFICIAL_HEADER = {
  * Common export utilities for the application.
  */
 
+const COMMON_EXPORT_HEADER_MAP: Record<string, string> = {
+  entryDate: 'تاريخ الإدخال',
+  dataEntryDate: 'تاريخ الإدخال للبيانات',
+  sponsorName: 'اسم الكفيل / الضامن',
+  sponsorPhone: 'هاتف الكفيل',
+  sponsorNationalId: 'رقم هوية الكفيل',
+  sponsorAddress: 'عنوان الكفيل',
+  localSponsorName: 'اسم الضامن المحلي',
+  localSponsorPhone: 'هاتف الضامن المحلي',
+  localSponsorNationalId: 'رقم هوية الضامن المحلي',
+  localSponsorAddress: 'عنوان الضامن المحلي',
+  sourceFileName: 'اسم الملف المستورد',
+  additionalInfo: 'معلومات إضافية',
+  notes: 'ملاحظات ومعلومات إضافية',
+};
+
 export const exportToExcel = (data: any[], fileName: string) => {
-  const ws = XLSX.utils.json_to_sheet(data);
+  const normalizedRows = (data || []).map((row) => {
+    if (!row || typeof row !== 'object') return row;
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(row)) {
+      if (k === 'unmappedFields') continue;
+      const mappedKey = COMMON_EXPORT_HEADER_MAP[k] || k;
+      if (out[mappedKey] === undefined || (out[mappedKey] === '' && v)) {
+        out[mappedKey] = Array.isArray(v) || (v && typeof v === 'object') ? JSON.stringify(v) : v;
+      }
+    }
+    return out;
+  });
+  const ws = XLSX.utils.json_to_sheet(normalizedRows);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Sheet1");
   XLSX.writeFile(wb, `${fileName}.xlsx`);

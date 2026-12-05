@@ -36,6 +36,15 @@ public interface UserAndAuditDao {
     @Query("SELECT * FROM audit_logs ORDER BY timestamp DESC LIMIT :limit OFFSET :offset")
     List<AuditLogEntity> getAuditLogsPage(int limit, int offset);
 
+    @Query("SELECT * FROM audit_logs ORDER BY timestamp DESC LIMIT 1")
+    AuditLogEntity getLatestAuditLog();
+
+    @Query("SELECT * FROM audit_logs ORDER BY timestamp ASC")
+    List<AuditLogEntity> getAllAuditLogsAsc();
+
     @Query("SELECT COUNT(*) FROM audit_logs")
     int countAuditLogs();
+
+    @Query("DELETE FROM audit_logs")
+    void deleteAllAuditLogs();
 }

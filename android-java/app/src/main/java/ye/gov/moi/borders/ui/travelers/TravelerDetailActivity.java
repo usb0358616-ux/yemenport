@@ -52,15 +52,28 @@ public class TravelerDetailActivity extends AppCompatActivity {
                 tvDetailStatusBadge.setText(banned ? "ممنوع من السفر" : "مسموح بالسفر — " + currentTraveler.status);
                 tvDetailStatusBadge.setBackgroundResource(banned ? R.drawable.bg_badge_danger : R.drawable.bg_badge_emerald);
 
+                String sponsorLine = (currentTraveler.sponsorName != null && !currentTraveler.sponsorName.isEmpty())
+                    || (currentTraveler.sponsorPhone != null && !currentTraveler.sponsorPhone.isEmpty())
+                    || (currentTraveler.sponsorNationalId != null && !currentTraveler.sponsorNationalId.isEmpty())
+                    || (currentTraveler.sponsorAddress != null && !currentTraveler.sponsorAddress.isEmpty())
+                    ? ("\nالكفيل / الضامن: " + currentTraveler.sponsorName
+                        + (currentTraveler.sponsorPhone != null && !currentTraveler.sponsorPhone.isEmpty() ? " | هاتف: " + currentTraveler.sponsorPhone : "")
+                        + (currentTraveler.sponsorNationalId != null && !currentTraveler.sponsorNationalId.isEmpty() ? " | هوية: " + currentTraveler.sponsorNationalId : "")
+                        + (currentTraveler.sponsorAddress != null && !currentTraveler.sponsorAddress.isEmpty() ? " | عنوان: " + currentTraveler.sponsorAddress : ""))
+                    : "";
+
                 String body = "الجنسية: " + currentTraveler.country
+                    + "\nتاريخ الإدخال: " + (currentTraveler.entryDate == null || currentTraveler.entryDate.isEmpty() ? "غير محدد" : currentTraveler.entryDate)
                     + "\nالمنفذ / المركز: " + currentTraveler.center
                     + "\nالوكالة / الجهة: " + currentTraveler.agency
+                    + sponsorLine
                     + "\nالوجهة: " + currentTraveler.destination
                     + "\nنوع التأشيرة: " + currentTraveler.visaType
                     + "\nسبب الإرتجاع / الملاحظات: " + currentTraveler.returnReason
                     + "\nتاريخ الاستلام: " + currentTraveler.receiveDate
                     + "\nتاريخ الخروج: " + currentTraveler.exitDate
-                    + "\nمعلومات إضافية: " + currentTraveler.additionalInfo;
+                    + (currentTraveler.sourceFileName != null && !currentTraveler.sourceFileName.isEmpty() ? "\nاسم الملف المستورد: " + currentTraveler.sourceFileName : "")
+                    + "\nمعلومات إضافية:\n" + currentTraveler.additionalInfo;
                 tvDetailBody.setText(body);
             });
         });

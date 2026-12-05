@@ -29,6 +29,7 @@ import ye.gov.moi.borders.data.entity.PreEntryPermitEntity;
 import ye.gov.moi.borders.data.entity.UserEntity;
 import ye.gov.moi.borders.engine.IdentityForensicsEngine;
 import ye.gov.moi.borders.engine.RbacManager;
+import ye.gov.moi.borders.engine.UnifiedRecordUtils;
 import ye.gov.moi.borders.ui.modules.PermitQrActivity;
 
 /**
@@ -42,7 +43,8 @@ public class PreEntryOsintFragment extends Fragment {
     private LinearLayout llPermitsContainer;
 
     private TextInputEditText etNameAr, etNameEn, etPassport, etNationalId,
-        etNationality, etGovernorate, etCarrier, etSponsor, etOsintSummary;
+        etNationality, etGovernorate, etCarrier, etSponsor, etOsintSummary,
+        etEntryDate, etSponsorPhone, etSponsorNationalId, etSponsorAddress, etNotes;
 
     @Nullable
     @Override
@@ -67,6 +69,12 @@ public class PreEntryOsintFragment extends Fragment {
         etCarrier = view.findViewById(R.id.etPermitCarrier);
         etSponsor = view.findViewById(R.id.etPermitSponsor);
         etOsintSummary = view.findViewById(R.id.etPermitOsintSummary);
+        etEntryDate = view.findViewById(R.id.etPermitEntryDate);
+        etSponsorPhone = view.findViewById(R.id.etPermitSponsorPhone);
+        etSponsorNationalId = view.findViewById(R.id.etPermitSponsorNationalId);
+        etSponsorAddress = view.findViewById(R.id.etPermitSponsorAddress);
+        etNotes = view.findViewById(R.id.etPermitNotes);
+        etEntryDate.setText(UnifiedRecordUtils.todayIsoDate());
 
         view.findViewById(R.id.btnToggleNewPermitForm).setOnClickListener(v ->
             cardNewForm.setVisibility(cardNewForm.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
@@ -89,7 +97,18 @@ public class PreEntryOsintFragment extends Fragment {
         String gov = getText(etGovernorate);
         String carrier = getText(etCarrier);
         String sponsor = getText(etSponsor);
+        String sponsorPhone = getText(etSponsorPhone);
+        String sponsorNatId = getText(etSponsorNationalId);
+        String sponsorAddr = getText(etSponsorAddress);
         String osint = getText(etOsintSummary);
+        String entryDate = UnifiedRecordUtils.resolveEntryDate(getText(etEntryDate));
+        String rawNotes = getText(etNotes);
+
+        IdentityForensicsEngine.IdAuditResult sponsorIdCheck = IdentityForensicsEngine.inspectNationalId000(sponsorNatId);
+        if (sponsorIdCheck.isSuspicious000) {
+            Toast.makeText(requireContext(), "تحذير أمني (الكفيل): " + sponsorIdCheck.reason, Toast.LENGTH_LONG).show();
+            return;
+        }
 
         AppDatabase.DB_EXECUTOR.execute(() -> {
             UserEntity user = RbacManager.getCurrentUserSync(requireContext());
@@ -123,13 +142,24 @@ public class PreEntryOsintFragment extends Fragment {
             entity.entryPort = "مطار صنعاء الدولي";
             entity.carrierName = carrier.isEmpty() ? "رحلة دولية" : carrier;
             entity.expectedArrivalMs = System.currentTimeMillis() + (7L * 3600000L);
+            entity.entryDate = entryDate;
             entity.localSponsorName = sponsor;
+            entity.localSponsorPhone = sponsorPhone;
+            entity.localSponsorNationalId = sponsorNatId;
+            entity.localSponsorAddress = sponsorAddr;
+            entity.sponsorName = sponsor;
+            entity.sponsorPhone = sponsorPhone;
+            entity.sponsorNationalId = sponsorNatId;
+            entity.sponsorAddress = sponsorAddr;
             entity.osintSummary = osint;
             entity.osintRiskScore = Math.min(100, risk);
             entity.osintAdvisoryFlags = flags.toString();
             entity.approvalStage = "بانتظار_تشييك_الفرع";
             entity.enteredBy = user != null ? user.name : "موظف إدخال بيانات";
             entity.qrVerificationCode = "YEM-" + entity.permitNumber;
+            String enriched = UnifiedRecordUtils.composeEnrichedAdditionalInfo(rawNotes, entity.sourceFileName, entryDate, null);
+            entity.additionalInfo = enriched;
+            entity.notes = enriched;
             entity.createdAt = now;
             entity.updatedAt = now;
 
@@ -200,13 +230,24 @@ public class PreEntryOsintFragment extends Fragment {
                     col.addView(title);
 
                     String mfStatus = IdentityForensicsEngine.evaluateManifestHoursStatus(p.expectedArrivalMs, p.manifestReceivedAt);
+                    String spLine = UnifiedRecordUtils.formatSponsorSummary(
+                        p.localSponsorName != null && !p.localSponsorName.isEmpty() ? p.localSponsorName : p.sponsorName,
+                        p.localSponsorPhone != null && !p.localSponsorPhone.isEmpty() ? p.localSponsorPhone : p.sponsorPhone,
+                        p.localSponsorNationalId != null && !p.localSponsorNationalId.isEmpty() ? p.localSponsorNationalId : p.sponsorNationalId,
+                        p.localSponsorAddress != null && !p.localSponsorAddress.isEmpty() ? p.localSponsorAddress : p.sponsorAddress
+                    );
+                    String extraText = p.additionalInfo != null && !p.additionalInfo.isEmpty() ? p.additionalInfo : p.notes;
                     TextView meta = new TextView(requireContext());
                     meta.setText(
                         "الجواز: " + p.passportNumber + " | الجنسية: " + p.nationality + " | الوجهة: " + p.destinationGovernorate + "\n" +
+                        (p.entryDate != null && !p.entryDate.isEmpty() ? "تاريخ الإدخال: " + p.entryDate + " | " : "") +
                         "حالة الحوكمة: " + p.approvalStage.replace("_", " ") + "\n" +
                         "رادار المنفيست (6-8 ساعات): " + mfStatus + "\n" +
                         "مؤشر المخاطر الاستشاري (OSINT): " + p.osintRiskScore + "/100" +
-                        (p.policeIntelRef != null && !p.policeIntelRef.isEmpty() ? " | مرجع الاستخبارات: " + p.policeIntelRef : "")
+                        (p.policeIntelRef != null && !p.policeIntelRef.isEmpty() ? " | مرجع الاستخبارات: " + p.policeIntelRef : "") +
+                        (!spLine.isEmpty() ? "\nالكفيل / الضامن: " + spLine : "") +
+                        (p.sourceFileName != null && !p.sourceFileName.isEmpty() ? "\nالملف المستورد: " + p.sourceFileName : "") +
+                        (extraText != null && !extraText.isEmpty() ? "\nمعلومات إضافية: " + extraText : "")
                     );
                     meta.setTextColor(ContextCompat.getColor(requireContext(), R.color.sovereign_text_secondary));
                     meta.setTextSize(12f);
@@ -338,7 +379,12 @@ public class PreEntryOsintFragment extends Fragment {
         etGovernorate.setText("");
         etCarrier.setText("");
         etSponsor.setText("");
+        etSponsorPhone.setText("");
+        etSponsorNationalId.setText("");
+        etSponsorAddress.setText("");
         etOsintSummary.setText("");
+        etNotes.setText("");
+        etEntryDate.setText(UnifiedRecordUtils.todayIsoDate());
     }
 
     private String getText(TextInputEditText et) {

@@ -55,4 +55,13 @@ public interface BrainDao {
     List<BrainChatMessageEntity> getRecentChat();
     @Query("DELETE FROM brain_chat")
     void clearChat();
+
+    @Query("DELETE FROM brain_rules WHERE isFoundational = 0")
+    void deleteNonFoundationalRules();
+
+    @Query("DELETE FROM brain_mappings")
+    void deleteAllMappings();
+
+    @Query("DELETE FROM brain_handwriting")
+    void deleteAllHandwriting();
 }

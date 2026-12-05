@@ -245,4 +245,85 @@ public class NameSanitizer {
         }
         return hits >= 2;
     }
+
+    public static class DepartmentValidationResult {
+        public boolean isValid;
+        public boolean requiresReview;
+        public String fullName = "";
+        public String idNumber = "";
+        public List<String> reasons = new ArrayList<>();
+        public NameValidationResult nameRes = new NameValidationResult();
+    }
+
+    public static DepartmentValidationResult validateRecordForDepartment(
+        String rawName,
+        String rawId,
+        String fallbackAgency,
+        String fallbackDest,
+        String deptKey
+    ) {
+        DepartmentValidationResult out = new DepartmentValidationResult();
+        String dept = (deptKey == null || deptKey.isEmpty()) ? "travelers" : deptKey;
+        String cleanNameInput = rawName == null ? "" : rawName.trim();
+        String cleanIdInput = rawId == null ? "" : ArabicTextUtils.toWesternDigits(rawId).replaceAll("\\.0+$", "").trim();
+
+        NameValidationResult nRes = extractAndValidatePersonName(cleanNameInput, !"permits".equals(dept) && !"correspondence".equals(dept) && !"reports".equals(dept));
+        out.nameRes = nRes;
+
+        String resolvedId = isValidPassportOrDocNumber(cleanIdInput)
+            ? cleanIdInput.toUpperCase(Locale.US)
+            : (isValidPassportOrDocNumber(nRes.extractedEmbeddedId) ? nRes.extractedEmbeddedId.toUpperCase(Locale.US) : "");
+
+        if ("permits".equals(dept) || "correspondence".equals(dept) || "reports".equals(dept)) {
+            if (nRes.isValid) {
+                out.isValid = true;
+                out.fullName = nRes.fullName;
+                out.idNumber = resolvedId;
+                return out;
+            }
+            String entityLabel = !cleanNameInput.isEmpty() ? cleanNameInput
+                : (fallbackAgency != null && !fallbackAgency.trim().isEmpty() ? fallbackAgency.trim()
+                : (fallbackDest != null ? fallbackDest.trim() : ""));
+            if (entityLabel.length() >= 3) {
+                out.isValid = true;
+                out.fullName = entityLabel;
+                out.idNumber = resolvedId;
+                out.requiresReview = true;
+                return out;
+            }
+            out.reasons.add("الاسم أو اسم الجهة / الموضوع مفقود");
+            return out;
+        }
+
+        if ("migrants".equals(dept) || "refugees".equals(dept)) {
+            if (!nRes.isValid) {
+                out.reasons.add(nRes.rejectionReason.isEmpty() ? "الاسم البشري غير مكتمل" : nRes.rejectionReason);
+                return out;
+            }
+            out.isValid = true;
+            out.fullName = nRes.fullName;
+            out.idNumber = resolvedId;
+            if (resolvedId.isEmpty()) {
+                out.requiresReview = true;
+                out.reasons.add("رقم الوثيقة مفقود (اختياري لهذا القسم)");
+            }
+            return out;
+        }
+
+        // Strict departments: travelers, seizures, foreigners, mofa_visas
+        if (!nRes.isValid) {
+            out.reasons.add(nRes.rejectionReason.isEmpty() ? "الاسم البشري غير مكتمل أو يحتوي على عبارات غير اسمية" : nRes.rejectionReason);
+        }
+        if (resolvedId.isEmpty()) {
+            out.reasons.add(cleanIdInput.isEmpty()
+                ? "رقم الجواز / الوثيقة مفقود"
+                : "رقم الوثيقة غير صالح (" + cleanIdInput + ")");
+        }
+        if (out.reasons.isEmpty()) {
+            out.isValid = true;
+            out.fullName = nRes.fullName;
+            out.idNumber = resolvedId;
+        }
+        return out;
+    }
 }

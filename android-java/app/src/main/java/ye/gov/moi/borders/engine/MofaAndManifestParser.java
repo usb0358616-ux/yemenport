@@ -196,10 +196,12 @@ public class MofaAndManifestParser {
             req.totalPacks += c.packsCount;
             req.totalCargoKg += c.weightKg;
         }
+        req.entryDate = UnifiedRecordUtils.todayIsoDate();
         req.sourceFileName = fileName;
         req.mofaDirective = isFreight
             ? "تصريح شحن بضائع جوية على رحلة " + callSign + " (" + req.totalPacks + " طرد / " + req.totalCargoKg + " كجم)"
             : "تسهيل عبور ركاب الأمم المتحدة على رحلة " + callSign + " (" + req.totalPassengers + " راكب)";
+        req.additionalInfo = UnifiedRecordUtils.composeEnrichedAdditionalInfo(req.mofaDirective, fileName, req.entryDate, null);
         req.approvalStatus = "معتمد رسمياً";
         req.securityClearanceStatus = "معتمد";
         req.createdAt = now;
@@ -322,8 +324,10 @@ public class MofaAndManifestParser {
             req.totalPacks += c.packsCount;
             req.totalCargoKg += c.weightKg;
         }
+        req.entryDate = UnifiedRecordUtils.todayIsoDate();
         req.sourceFileName = fileName;
         req.mofaDirective = "مانيفست منظمة أطباء بلا حدود (" + callSign + ") — " + req.totalPassengers + " راكب و " + bundle.cargoItems.size() + " شحنة.";
+        req.additionalInfo = UnifiedRecordUtils.composeEnrichedAdditionalInfo(req.mofaDirective, fileName, req.entryDate, null);
         req.approvalStatus = "معتمد رسمياً";
         req.securityClearanceStatus = "معتمد";
         req.createdAt = now;
@@ -372,8 +376,10 @@ public class MofaAndManifestParser {
         req.organizationType = "منظمة دولية (INGO)";
         req.requestType = "طلب تأشيرة دخول";
         req.totalPassengers = bundle.beneficiaries.size();
+        req.entryDate = today;
         req.sourceFileName = fileName;
         req.mofaDirective = "مذكرة خارجية مستخرجة تلقائياً (" + bundle.beneficiaries.size() + " مستفيد).";
+        req.additionalInfo = UnifiedRecordUtils.composeEnrichedAdditionalInfo(req.mofaDirective, fileName, req.entryDate, null);
         req.approvalStatus = "قيد الفحص";
         req.securityClearanceStatus = "بانتظار الفحص";
         req.createdAt = now;

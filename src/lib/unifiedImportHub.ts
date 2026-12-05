@@ -39,13 +39,14 @@ import {
   getCurrentUser
 } from './storage';
 import { kvGet } from './sovereignStorageBackend';
-import { formatParsedDate } from './localDocumentParser';
+import { formatParsedDate } from './dateUtils';
 import {
   extractAndValidatePersonName,
   isStrictValidPersonRecord,
   isValidPassportOrDocNumber,
   splitFullNameParts,
-  toWesternDigits
+  toWesternDigits,
+  validateRecordForDepartment
 } from './nameSanitizer';
 import type {
   VisaDetailsMeta,
@@ -54,6 +55,7 @@ import type {
   HandoverDeclarationMeta,
   PermitDetailsMeta
 } from './imageDocumentParser';
+import { getTodayIsoDate, composeEnrichedAdditionalInfo } from './unifiedRecordFields';
 
 export type UnifiedImportCategory =
   | 'traveler'
@@ -337,6 +339,14 @@ export function distributeRecordsToModule(
     if (ownerListDesc) introParts.push(`الجوازات المشمولة: ${ownerListDesc}`);
     if (!introParts.length && firstRec.description) introParts.push(firstRec.description);
 
+    const entryDate = firstRec.entryDate || getTodayIsoDate();
+    const enrichedCorrNotes = composeEnrichedAdditionalInfo({
+      existingInfo: firstRec.additionalInfo || introParts.join(' | '),
+      unmappedFields: firstRec.unmappedFields,
+      sourceFileName: sourceName,
+      entryDate
+    });
+
     const corrRecord: OfficialCorrespondence = {
       id: generateId(),
       incomingOutgoingNumber: memo?.memoNumber || `و-${today.slice(0, 4)}-${String(existingCorr.length + 1).padStart(3, '0')}`,
@@ -364,6 +374,14 @@ export function distributeRecordsToModule(
       isUrgent: Boolean(decl?.isSignedHandover || requestedPassports.length > 0),
       status: decl?.isSignedHandover ? 'تم الرد' : 'معتمد ومرسل',
       attachedDocuments: [sourceName],
+      entryDate,
+      sourceFileName: sourceName,
+      sponsorName: firstRec.sponsorName || undefined,
+      sponsorPhone: firstRec.sponsorPhone || undefined,
+      sponsorNationalId: firstRec.sponsorNationalId || undefined,
+      sponsorAddress: firstRec.sponsorAddress || undefined,
+      additionalInfo: enrichedCorrNotes,
+      notes: enrichedCorrNotes,
       structuredMeta: {
         memoData: memo,
         handoverDeclaration: decl,
@@ -446,10 +464,18 @@ export function distributeRecordsToModule(
   // 2. MOFA Visas & Flight/Freight Manifests
   if (category === 'visa') {
     if (extra?.mofaRequest) {
+      const reqEntryDate = extra.mofaRequest.entryDate || today;
+      const reqSourceFile = extra.mofaRequest.sourceFileName || sourceName;
       const mofaReq: MofaVisaRequest = {
         ...extra.mofaRequest,
         id: extra.mofaRequest.id || generateId(),
-        sourceFileName: extra.mofaRequest.sourceFileName || sourceName,
+        entryDate: reqEntryDate,
+        sourceFileName: reqSourceFile,
+        additionalInfo: composeEnrichedAdditionalInfo({
+          existingInfo: extra.mofaRequest.additionalInfo,
+          sourceFileName: reqSourceFile,
+          entryDate: reqEntryDate
+        }),
         updatedAt: now
       };
       addMofaRequest(mofaReq);
@@ -486,6 +512,7 @@ export function distributeRecordsToModule(
 
       if (beneficiaries.length > 0) {
         const firstRec = records[0] || {};
+        const reqEntryDate = firstRec.entryDate || today;
         const mofaReq: MofaVisaRequest = {
           id: generateId(),
           memoNumber: firstRec.requestNumber || `مذكرة-${Date.now().toString().slice(-5)}`,
@@ -497,9 +524,19 @@ export function distributeRecordsToModule(
           mofaDirective: 'للاطلاع وعمل اللازم وفق النظام والقانون والترتيبات والموافقة الأمنية',
           approvalStatus: 'معتمد رسمياً',
           securityClearanceStatus: 'معتمد',
+          entryDate: reqEntryDate,
           sourceFileName: sourceName,
+          sponsorName: firstRec.sponsorName || undefined,
+          sponsorPhone: firstRec.sponsorPhone || undefined,
+          sponsorNationalId: firstRec.sponsorNationalId || undefined,
+          sponsorAddress: firstRec.sponsorAddress || undefined,
           attachedDocuments: [sourceName],
-          additionalInfo: `تم الاستيراد عبر المركز الموحد (${beneficiaries.length} مستفيد) من ${sourceName}`,
+          additionalInfo: composeEnrichedAdditionalInfo({
+            existingInfo: firstRec.additionalInfo || `تم الاستيراد عبر المركز الموحد (${beneficiaries.length} مستفيد)`,
+            unmappedFields: firstRec.unmappedFields,
+            sourceFileName: sourceName,
+            entryDate: reqEntryDate
+          }),
           createdAt: now,
           updatedAt: now
         };
@@ -532,9 +569,36 @@ export function distributeRecordsToModule(
       checkRowWatchlist(travelerName, passportNo);
 
       const existing = existingSeizures.find(s => s.passportNumber.trim().toLowerCase() === passportNo.toLowerCase());
+      const recEntryDate = rec.entryDate || today;
+      const seizureBaseNotes = [
+        'تم الاستيراد والتحريز عبر مركز الاستيراد الموحد',
+        extra?.seizureMeta?.sendingUnit ? `الجهة المرسلة: ${extra.seizureMeta.sendingUnit}` : '',
+        extra?.seizureMeta?.driverName ? `السائق: ${extra.seizureMeta.driverName}` : '',
+        extra?.seizureMeta?.driverPhone ? `هاتف السائق: ${extra.seizureMeta.driverPhone}` : '',
+        extra?.seizureMeta?.handoverStatusNote || '',
+        rec.additionalInfo || ''
+      ]
+        .filter(Boolean)
+        .join(' | ');
+      const enrichedSeizureNotes = composeEnrichedAdditionalInfo({
+        existingInfo: seizureBaseNotes,
+        unmappedFields: rec.unmappedFields,
+        sourceFileName: rec.sourceFileName || sourceName,
+        entryDate: recEntryDate
+      });
 
       if (existing) {
         existing.referralNotes = `${existing.referralNotes || ''}\n[تحديث الاستيراد الموحد - ${today}]: من ${sourceName}`;
+        existing.additionalInfo = composeEnrichedAdditionalInfo({
+          existingInfo: existing.additionalInfo || existing.referralNotes,
+          unmappedFields: rec.unmappedFields,
+          sourceFileName: rec.sourceFileName || sourceName,
+          entryDate: recEntryDate
+        });
+        existing.sponsorName = existing.sponsorName || rec.sponsorName;
+        existing.sponsorPhone = existing.sponsorPhone || rec.sponsorPhone;
+        existing.sponsorNationalId = existing.sponsorNationalId || rec.sponsorNationalId;
+        existing.sponsorAddress = existing.sponsorAddress || rec.sponsorAddress;
         if (isAlreadyHandedOver && existing.status !== 'تم التسليم') {
           existing.status = 'تم التسليم';
           existing.deliveredAt = extra?.seizureMeta?.seizureDate || today;
@@ -556,16 +620,14 @@ export function distributeRecordsToModule(
           referredTo: 'فرع استخبارات الشرطة',
           referralDate: today,
           deliveredAt: isAlreadyHandedOver ? (extra?.seizureMeta?.seizureDate || today) : undefined,
-          referralNotes: [
-            `تم الاستيراد والتحريز من ${sourceName}`,
-            extra?.seizureMeta?.sendingUnit ? `الجهة المرسلة: ${extra.seizureMeta.sendingUnit}` : '',
-            extra?.seizureMeta?.driverName ? `السائق: ${extra.seizureMeta.driverName}` : '',
-            extra?.seizureMeta?.driverPhone ? `هاتف السائق: ${extra.seizureMeta.driverPhone}` : '',
-            extra?.seizureMeta?.handoverStatusNote || '',
-            rec.additionalInfo || ''
-          ]
-            .filter(Boolean)
-            .join(' | '),
+          entryDate: recEntryDate,
+          sourceFileName: rec.sourceFileName || sourceName,
+          sponsorName: rec.sponsorName || undefined,
+          sponsorPhone: rec.sponsorPhone || undefined,
+          sponsorNationalId: rec.sponsorNationalId || undefined,
+          sponsorAddress: rec.sponsorAddress || undefined,
+          additionalInfo: enrichedSeizureNotes,
+          referralNotes: enrichedSeizureNotes,
           createdAt: now,
           updatedAt: now
         });
@@ -594,16 +656,46 @@ export function distributeRecordsToModule(
       const fullName = strict.fullName;
       checkRowWatchlist(fullName, passportNo);
 
+      const recEntryDate = rec.dataEntryDate || rec.entryDate || today;
+      const recSourceFile = rec.sourceFileName || sourceName;
+      const sponsorName = rec.sponsorName || rec.localSponsorName || '';
+      const sponsorPhone = rec.sponsorPhone || rec.localSponsorPhone || '';
+      const sponsorNationalId = rec.sponsorNationalId || rec.localSponsorNationalId || '';
+      const sponsorAddress = rec.sponsorAddress || rec.localSponsorAddress || '';
+      const enrichedForeignerNotes = composeEnrichedAdditionalInfo({
+        existingInfo: rec.additionalInfo || rec.notes,
+        unmappedFields: rec.unmappedFields,
+        sourceFileName: recSourceFile,
+        entryDate: recEntryDate
+      });
+
       const existing = existingForeigners.find(f => f.passportNumber.trim().toUpperCase() === passportNo.toUpperCase());
 
       if (existing) {
-        if (!existing.employer && (rec.agency || rec.organization)) {
-          existing.employer = rec.agency || rec.organization;
+        if (!existing.employer && (rec.agency || rec.organization || sponsorName)) {
+          existing.employer = rec.agency || rec.organization || sponsorName;
         }
         if (!existing.profession && (rec.profession || rec.visitReason)) {
           existing.profession = rec.profession || rec.visitReason;
         }
-        existing.notes = `${existing.notes || ''}\n[تحديث الاستيراد الموحد - ${today}]: تم التحديث من ${sourceName}`;
+        existing.dataEntryDate = existing.dataEntryDate || recEntryDate;
+        existing.sourceFileName = existing.sourceFileName || recSourceFile;
+        existing.sponsorName = existing.sponsorName || sponsorName || undefined;
+        existing.localSponsorName = existing.localSponsorName || sponsorName || undefined;
+        existing.sponsorPhone = existing.sponsorPhone || sponsorPhone || undefined;
+        existing.localSponsorPhone = existing.localSponsorPhone || sponsorPhone || undefined;
+        existing.sponsorNationalId = existing.sponsorNationalId || sponsorNationalId || undefined;
+        existing.localSponsorNationalId = existing.localSponsorNationalId || sponsorNationalId || undefined;
+        existing.sponsorAddress = existing.sponsorAddress || sponsorAddress || undefined;
+        existing.localSponsorAddress = existing.localSponsorAddress || sponsorAddress || undefined;
+        const mergedFNotes = composeEnrichedAdditionalInfo({
+          existingInfo: existing.notes || existing.additionalInfo,
+          unmappedFields: rec.unmappedFields,
+          sourceFileName: recSourceFile,
+          entryDate: recEntryDate
+        });
+        existing.notes = mergedFNotes;
+        existing.additionalInfo = mergedFNotes;
         existing.updatedAt = now;
         updated++;
       } else {
@@ -613,15 +705,26 @@ export function distributeRecordsToModule(
           fullName,
           passportNumber: passportNo,
           nationality: rec.nationality || rec.country || 'أجنبي',
-          employer: rec.agency || rec.organization || 'منشأة معتمدة',
+          employer: rec.agency || rec.organization || sponsorName || 'منشأة معتمدة',
           profession: rec.profession || rec.visitReason || 'مهني / مقيم',
           entryDate: rec.receiveDate || today,
+          dataEntryDate: recEntryDate,
+          sourceFileName: recSourceFile,
           entryPort: rec.center || defaultPort,
           residenceExpiryDate: rec.expiryDate || new Date(Date.now() + 365 * 86400000).toISOString().split('T')[0],
           medicalExamResult: 'لائق طبياً',
           reEntryVisaStatus: 'سارية',
           securityClearanceStatus: 'معتمد',
-          notes: `تم الاستيراد من ${sourceName}${rec.additionalInfo ? ' | ' + rec.additionalInfo : ''}`,
+          sponsorName: sponsorName || undefined,
+          localSponsorName: sponsorName || undefined,
+          sponsorPhone: sponsorPhone || undefined,
+          localSponsorPhone: sponsorPhone || undefined,
+          sponsorNationalId: sponsorNationalId || undefined,
+          localSponsorNationalId: sponsorNationalId || undefined,
+          sponsorAddress: sponsorAddress || undefined,
+          localSponsorAddress: sponsorAddress || undefined,
+          notes: enrichedForeignerNotes,
+          additionalInfo: enrichedForeignerNotes,
           createdAt: now,
           updatedAt: now
         });
@@ -653,6 +756,14 @@ export function distributeRecordsToModule(
       const docNo = String(rec.idNumber || '').trim();
       const validDoc = isValidPassportOrDocNumber(docNo) ? docNo : '';
       checkRowWatchlist(nameCheck.fullName, validDoc);
+      const recEntryDate = rec.entryDate || today;
+      const recSourceFile = rec.sourceFileName || sourceName;
+      const enrichedNotes = composeEnrichedAdditionalInfo({
+        existingInfo: rec.additionalInfo || rec.notes,
+        unmappedFields: rec.unmappedFields,
+        sourceFileName: recSourceFile,
+        entryDate: recEntryDate
+      });
       newMigrants.push({
         id: generateId(),
         fileNumber: `هجرة-${today.slice(0, 4)}-${String(existingMigrants.length + i + 1).padStart(4, '0')}`,
@@ -668,7 +779,14 @@ export function distributeRecordsToModule(
         fingerprintRegistered: true,
         shelterCenter: 'مركز الإيواء المؤقت المركزي',
         deportationStatus: 'قيد الإيواء والتحقيق',
-        notes: `مستورد من ${sourceName}${rec.additionalInfo ? ' | ' + rec.additionalInfo : ''}`,
+        entryDate: recEntryDate,
+        sourceFileName: recSourceFile,
+        sponsorName: rec.sponsorName || undefined,
+        sponsorPhone: rec.sponsorPhone || undefined,
+        sponsorNationalId: rec.sponsorNationalId || undefined,
+        sponsorAddress: rec.sponsorAddress || undefined,
+        notes: enrichedNotes,
+        additionalInfo: enrichedNotes,
         createdAt: now,
         updatedAt: now
       });
@@ -687,17 +805,26 @@ export function distributeRecordsToModule(
     const existingRefugees = getRefugees();
     const newRefugees: RefugeeRecord[] = [];
     records.forEach((rec, i) => {
-      const strict = isStrictValidPersonRecord(rec);
-      if (!strict.isValid) {
+      const deptVal = validateRecordForDepartment(rec, 'refugee');
+      if (!deptVal.isValid) {
         skippedInvalid++;
         return;
       }
-      checkRowWatchlist(strict.fullName, strict.idNumber);
+      const docRef = deptVal.idNumber || `PENDING-${today.replace(/-/g, '')}-${String(existingRefugees.length + i + 1).padStart(3, '0')}`;
+      checkRowWatchlist(deptVal.fullName, deptVal.idNumber);
+      const recEntryDate = rec.entryDate || today;
+      const recSourceFile = rec.sourceFileName || sourceName;
+      const enrichedNotes = composeEnrichedAdditionalInfo({
+        existingInfo: rec.additionalInfo || rec.notes,
+        unmappedFields: rec.unmappedFields,
+        sourceFileName: recSourceFile,
+        entryDate: recEntryDate
+      });
       newRefugees.push({
         id: generateId(),
-        unhcrNumber: strict.idNumber.startsWith('UNHCR') ? strict.idNumber : `UNHCR-${strict.idNumber}`,
+        unhcrNumber: docRef.startsWith('UNHCR') ? docRef : `UNHCR-${docRef}`,
         temporaryPermitNumber: `تصريح-لجوء-${today.slice(0, 4)}-${String(existingRefugees.length + i + 1).padStart(3, '0')}`,
-        fullName: strict.fullName,
+        fullName: deptVal.fullName,
         nationality: rec.nationality || rec.country || 'الصومال',
         arrivalDate: rec.receiveDate || today,
         familyMembersCount: 1,
@@ -705,9 +832,17 @@ export function distributeRecordsToModule(
         vettingOfficer: rec.investigatingOfficer || officerName,
         permitStatus: 'ساري',
         permitExpiryDate: rec.expiryDate || new Date(Date.now() + 365 * 86400000).toISOString().split('T')[0],
-        qrVerificationCode: `REF:UNHCR:${strict.idNumber}:${strict.fullName}`,
+        qrVerificationCode: `REF:UNHCR:${docRef}:${deptVal.fullName}`,
         residentialAddress: rec.governorate || 'أمانة العاصمة - صنعاء',
         phone: rec.phone || '',
+        entryDate: recEntryDate,
+        sourceFileName: recSourceFile,
+        sponsorName: rec.sponsorName || undefined,
+        sponsorPhone: rec.sponsorPhone || undefined,
+        sponsorNationalId: rec.sponsorNationalId || undefined,
+        sponsorAddress: rec.sponsorAddress || undefined,
+        notes: enrichedNotes,
+        additionalInfo: enrichedNotes,
         createdAt: now,
         updatedAt: now
       });
@@ -735,6 +870,13 @@ export function distributeRecordsToModule(
       pMeta?.passportNumber ||
       validPersons[0]?.idNumber ||
       (isValidPassportOrDocNumber(first.idNumber) ? String(first.idNumber).trim() : '');
+    const permitEntryDate = first.entryDate || today;
+    const enrichedPermitNotes = composeEnrichedAdditionalInfo({
+      existingInfo: first.additionalInfo || first.notes,
+      unmappedFields: first.unmappedFields,
+      sourceFileName: sourceName,
+      entryDate: permitEntryDate
+    });
 
     const newPermit: InternalMovementPermit = {
       id: generateId(),
@@ -762,6 +904,14 @@ export function distributeRecordsToModule(
       qrVerificationCode: `PERMIT:${permitCode}:${pMeta?.passengersCount || validPersons.length || 1}`,
       approvalStatus: 'معتمد رسمياً',
       approvedBy: officerName,
+      entryDate: permitEntryDate,
+      sourceFileName: sourceName,
+      sponsorName: first.sponsorName || undefined,
+      sponsorPhone: first.sponsorPhone || undefined,
+      sponsorNationalId: first.sponsorNationalId || undefined,
+      sponsorAddress: first.sponsorAddress || undefined,
+      notes: enrichedPermitNotes,
+      additionalInfo: enrichedPermitNotes,
       createdAt: now,
       updatedAt: now
     };
@@ -783,6 +933,14 @@ export function distributeRecordsToModule(
         rec.subject ||
         (rec.transportDetails?.batchName ? `تقرير إرسالية / ملخص: ${rec.transportDetails.batchName}` : '') ||
         `بلاغ / تقرير وارد: ${fullName}`;
+      const recEntryDate = rec.entryDate || today;
+      const recSourceFile = rec.sourceFileName || sourceName;
+      const enrichedNotes = composeEnrichedAdditionalInfo({
+        existingInfo: rec.additionalInfo || rec.notes,
+        unmappedFields: rec.unmappedFields,
+        sourceFileName: recSourceFile,
+        entryDate: recEntryDate
+      });
       return {
         id: generateId(),
         autoNumber: rec.autoNumber || `RPT-${today.replace(/-/g, '')}-${String(existingReports.length + idx + 1).padStart(3, '0')}`,
@@ -794,9 +952,17 @@ export function distributeRecordsToModule(
         title: rec.title || fallbackTitle,
         description:
           rec.description ||
-          `مستورد من ${sourceName} | الجهة/الاسم: ${fullName}${idNo ? ` | المرجع: ${idNo}` : ''} | التفاصيل: ${rec.vettingResult || rec.additionalInfo || 'قيد المراجعة'}`,
+          `مستورد من ${recSourceFile} | الجهة/الاسم: ${fullName}${idNo ? ` | المرجع: ${idNo}` : ''} | التفاصيل: ${rec.vettingResult || enrichedNotes || 'قيد المراجعة'}`,
         type: rec.type || (rec.transportDetails ? 'كشف إرسالية وتسهيل مرور' : 'ضبط أمني'),
         status: rec.status === 'معتمد' ? 'معتمد' : 'جديد',
+        entryDate: recEntryDate,
+        sourceFileName: recSourceFile,
+        sponsorName: rec.sponsorName || undefined,
+        sponsorPhone: rec.sponsorPhone || undefined,
+        sponsorNationalId: rec.sponsorNationalId || undefined,
+        sponsorAddress: rec.sponsorAddress || undefined,
+        notes: enrichedNotes,
+        additionalInfo: enrichedNotes,
         transportDetails: rec.transportDetails,
         linkedTravelerIds: Array.isArray(rec.linkedTravelerIds) ? rec.linkedTravelerIds : undefined,
         createdAt: now,
@@ -816,7 +982,7 @@ export function distributeRecordsToModule(
   for (const row of records) {
     const normalizedRow: any = { ...row };
 
-    ['fullName', 'passportName', 'firstName', 'secondName', 'thirdName', 'fourthName', 'lastName', 'center', 'agency', 'visaType', 'status', 'returnReason', 'governorate', 'destination', 'visitReason'].forEach(k => {
+    ['fullName', 'passportName', 'firstName', 'secondName', 'thirdName', 'fourthName', 'lastName', 'center', 'agency', 'visaType', 'status', 'returnReason', 'governorate', 'destination', 'visitReason', 'sponsorName', 'sponsorAddress'].forEach(k => {
       if (normalizedRow[k] !== undefined && normalizedRow[k] !== null) {
         normalizedRow[k] = cleanArabicText(String(normalizedRow[k]));
       }
@@ -863,6 +1029,17 @@ export function distributeRecordsToModule(
       normalizedRow.exitDate = formattedDate;
       normalizedRow.receiveDate = formattedDate;
     }
+
+    const rowEntryDate = normalizedRow.entryDate ? formatParsedDate(normalizedRow.entryDate) : today;
+    normalizedRow.entryDate = rowEntryDate;
+    normalizedRow.dataEntryDate = rowEntryDate;
+    normalizedRow.sourceFileName = normalizedRow.sourceFileName || sourceName;
+    normalizedRow.additionalInfo = composeEnrichedAdditionalInfo({
+      existingInfo: normalizedRow.additionalInfo || normalizedRow.notes,
+      unmappedFields: normalizedRow.unmappedFields,
+      sourceFileName: normalizedRow.sourceFileName,
+      entryDate: rowEntryDate
+    });
 
     if (!normalizedRow.governorate && normalizedRow.center) {
       normalizedRow.governorate = inferGovernorateFromCenter(normalizedRow.center);
@@ -974,9 +1151,12 @@ export async function distributeRecordsToModuleAsync(
     'returnReason',
     'governorate',
     'destination',
-    'visitReason'
+    'visitReason',
+    'sponsorName',
+    'sponsorAddress'
   ];
 
+  const todayIso = getTodayIsoDate();
   const normalizedTravelers: any[] = [];
   let skippedInvalid = 0;
   const CHUNK_SIZE = 350;
@@ -1037,6 +1217,17 @@ export async function distributeRecordsToModuleAsync(
       normalizedRow.exitDate = formattedDate;
       normalizedRow.receiveDate = formattedDate;
     }
+
+    const rowEntryDate = normalizedRow.entryDate ? formatParsedDate(normalizedRow.entryDate) : todayIso;
+    normalizedRow.entryDate = rowEntryDate;
+    normalizedRow.dataEntryDate = rowEntryDate;
+    normalizedRow.sourceFileName = normalizedRow.sourceFileName || sourceName;
+    normalizedRow.additionalInfo = composeEnrichedAdditionalInfo({
+      existingInfo: normalizedRow.additionalInfo || normalizedRow.notes,
+      unmappedFields: normalizedRow.unmappedFields,
+      sourceFileName: normalizedRow.sourceFileName,
+      entryDate: rowEntryDate
+    });
 
     if (!normalizedRow.governorate && normalizedRow.center) {
       normalizedRow.governorate = inferGovernorateFromCenter(normalizedRow.center);

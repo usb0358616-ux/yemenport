@@ -30,6 +30,7 @@ import { toast } from 'sonner';
 import { Button } from '../components/ui/button';
 import {
   brain,
+  BrainBatchFileAnalysis,
   BrainChatMessage,
   BrainKnowledgeRule,
   BrainRuleType,
@@ -37,12 +38,22 @@ import {
   SOVEREIGN_BRAIN_UPDATED_EVENT,
 } from '../lib/LearningBrainService';
 import { chatWithEvolvingBrain } from '../services/geminiService';
-import { parseExcelLocally } from '../lib/localDocumentParser';
+import { parseExcelLocally, parsePdfWithDetails } from '../lib/localDocumentParser';
 import { extractPdfTextAndLines, parseMofaDocument } from '../lib/mofaDocumentParser';
 import { parseImageDocument } from '../lib/imageDocumentParser';
 import {
+  inspectRawSpreadsheet,
+  buildAutoColumnMapping,
+  applyHeaderRowAndMapping,
+} from '../lib/rawSheetInspector';
+import { detectSuggestedDepartment } from '../lib/smartFieldMatcher';
+import { addMofaRequest } from '../lib/storage';
+import { MofaVisaRequest } from '../lib/types';
+import {
   CATEGORY_LABELS,
   distributeRecordsToModuleAsync,
+  mapDepartmentToUnifiedCategory,
+  notifySovereignDataUpdated,
   openUnifiedImport,
   UnifiedImportCategory,
 } from '../lib/unifiedImportHub';
@@ -89,11 +100,16 @@ function mapCategoryToUnified(cat?: string): UnifiedImportCategory {
 }
 
 interface PreparedAttachment {
+  id: string;
   fileName: string;
   fileType: string;
   textContent: string;
   records: Record<string, any>[];
+  rejectedCount?: number;
   columns: string[];
+  detectedCategory: UnifiedImportCategory;
+  detectionReason: string;
+  mofaRequest?: MofaVisaRequest;
   imageBase64?: string;
   mimeType?: string;
 }
@@ -108,9 +124,12 @@ export default function SmartBrainHub() {
   const [messages, setMessages] = useState<BrainChatMessage[]>(() => brain.getChatHistory());
   const [inputText, setInputText] = useState('');
   const [isSending, setIsSending] = useState(false);
-  const [pendingAttachment, setPendingAttachment] = useState<PreparedAttachment | null>(null);
+  const [pendingAttachments, setPendingAttachments] = useState<PreparedAttachment[]>([]);
+  const [autoDepositBatch, setAutoDepositBatch] = useState(true);
   const [isParsingAttachment, setIsParsingAttachment] = useState(false);
+  const [parsingStatusText, setParsingStatusText] = useState('');
   const [savingMsgId, setSavingMsgId] = useState<string | null>(null);
+  const batchPayloadsRef = useRef<Map<string, PreparedAttachment>>(new Map());
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const brainImportInputRef = useRef<HTMLInputElement>(null);
@@ -156,144 +175,375 @@ export default function SmartBrainHub() {
     );
   });
 
-  const handleAttachFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const classifyAttachmentSmartly = async (
+    fileName: string,
+    textContent: string,
+    columns: string[],
+    records: Record<string, any>[],
+    hasMofa: boolean
+  ): Promise<{ category: UnifiedImportCategory; reason: string }> => {
+    if (hasMofa) {
+      return {
+        category: 'visa',
+        reason: 'مذكرة خارجية أو منفيست ركاب/شحن دولي (تطابق بنيوي مباشر)',
+      };
+    }
+    const brainCls = brain.classifyContent(textContent, fileName, columns);
+    const brainReason = brainCls.matchedInstructionLabel
+      ? `تطابق مع قاعدة الدماغ: ${brainCls.matchedInstructionLabel}`
+      : `تصنيف الدماغ المحلي (${brainCls.confidence}%)`;
+
+    if (brainCls.confidence >= 80 && brainCls.category !== 'traveler') {
+      return {
+        category: mapCategoryToUnified(brainCls.category),
+        reason: brainReason,
+      };
+    }
+    const localDept = detectSuggestedDepartment(records as any[], fileName, columns);
+    return {
+      category: mapDepartmentToUnifiedCategory(localDept.suggestedDepartment),
+      reason: localDept.reason || brainReason,
+    };
+  };
+
+  const handleAttachFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
     e.target.value = '';
 
     setIsParsingAttachment(true);
+    const newlyPrepared: PreparedAttachment[] = [];
+
     try {
-      const lower = file.name.toLowerCase();
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        setParsingStatusText(`جاري قراءة وتحليل (${i + 1}/${files.length}): ${file.name}`);
+        const lower = file.name.toLowerCase();
+        const fileId = `att-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`;
 
-      if (lower.endsWith('.xlsx') || lower.endsWith('.xls') || lower.endsWith('.csv')) {
-        const rows = await parseExcelLocally(file);
-        const cols = rows.length > 0 ? Object.keys(rows[0]).filter(k => !k.startsWith('_')) : [];
-        const sampleLines = rows
-          .slice(0, 60)
-          .map((r, i) => `${i + 1}. ${r.fullName || ''} | جواز:${r.idNumber || '-'} | جنسية:${r.country || '-'} | حالة:${r.status || '-'}`)
-          .join('\n');
+        if (lower.endsWith('.xlsx') || lower.endsWith('.xls') || lower.endsWith('.csv')) {
+          const rawSheets = await inspectRawSpreadsheet(file);
+          if (rawSheets.length > 0) {
+            const combinedRecords: Record<string, any>[] = [];
+            let totalRejected = 0;
+            let mainHeaders: string[] = [];
+            let detectedCat: UnifiedImportCategory = 'traveler';
+            let detectedReason = 'تحليل جدول عبر القارئ الذكي';
 
-        setPendingAttachment({
-          fileName: file.name,
-          fileType: 'excel',
-          textContent: `كشف إكسل (${file.name}) يحتوي على ${rows.length} صف.\nالأعمدة: ${cols.join('، ')}\nعينة السجلات:\n${sampleLines}`,
-          records: rows,
-          columns: cols,
-        });
-        toast.success(`تم قراءة ملف الإكسل (${rows.length} سجل) وتجهيزه للتحليل في المحادثة`);
-      } else if (lower.endsWith('.pdf')) {
-        const buf = await file.arrayBuffer();
-        let text = '';
-        let parsedRecords: Record<string, any>[] = [];
-        try {
-          const pdfText = await extractPdfTextAndLines(buf);
-          text = pdfText.fullText || '';
-        } catch {
-          text = '';
-        }
-        try {
-          const mofaParsed = await parseMofaDocument(buf, file.name);
-          if (mofaParsed?.request && Array.isArray(mofaParsed.request.beneficiaries) && mofaParsed.request.beneficiaries.length > 0) {
-            parsedRecords = mofaParsed.request.beneficiaries.map((b) => ({
-              fullName: b.fullName || b.fullNameEn || '',
-              passportNumber: b.passportNumber || '',
-              nationality: b.nationality || '',
-              visaType: mofaParsed.request.requestType || '',
-              organization: mofaParsed.request.organization || '',
-              additionalInfo: b.profession || '',
-            }));
+            for (const sheet of rawSheets) {
+              const autoMap = buildAutoColumnMapping(sheet.headers, sheet.rawRows, sheet.detectedHeaderRowIndex);
+              if (mainHeaders.length === 0) mainHeaders = sheet.headers;
+              const applied = await applyHeaderRowAndMapping({
+                sheet,
+                headerRowIndex: sheet.detectedHeaderRowIndex,
+                columnMappings: autoMap.columnMappings,
+                sourceFileName: file.name,
+              });
+              combinedRecords.push(...applied.validRecords);
+              totalRejected += applied.rejectedRows.length;
+              detectedCat = applied.detectedCategory;
+              detectedReason = applied.detectionReason;
+            }
+
+            const sampleLines = combinedRecords
+              .slice(0, 40)
+              .map((r, idx) => `${idx + 1}. ${r.fullName || ''} | جواز:${r.idNumber || '-'} | جنسية:${r.country || '-'} | حالة:${r.status || '-'}`)
+              .join('\n');
+            const textContent = `كشف جدولي (${file.name}) يحتوي على ${combinedRecords.length} سجل صالح` +
+              (totalRejected > 0 ? ` (و ${totalRejected} صف مرفوض/ناقص)` : '') +
+              `.\nالأعمدة: ${mainHeaders.join('، ')}\nعينة:\n${sampleLines}`;
+
+            const cls = await classifyAttachmentSmartly(file.name, textContent, mainHeaders, combinedRecords, false);
+            newlyPrepared.push({
+              id: fileId,
+              fileName: file.name,
+              fileType: 'excel',
+              textContent,
+              records: combinedRecords,
+              rejectedCount: totalRejected,
+              columns: mainHeaders,
+              detectedCategory: cls.category || detectedCat,
+              detectionReason: cls.reason || detectedReason,
+            });
+          } else {
+            const rows = await parseExcelLocally(file);
+            const cols = rows.length > 0 ? Object.keys(rows[0]).filter(k => !k.startsWith('_')) : [];
+            const cls = await classifyAttachmentSmartly(file.name, `${file.name}\n${cols.join(' ')}`, cols, rows, false);
+            newlyPrepared.push({
+              id: fileId,
+              fileName: file.name,
+              fileType: 'excel',
+              textContent: `كشف إكسل (${file.name}): ${rows.length} سجل`,
+              records: rows,
+              columns: cols,
+              detectedCategory: cls.category,
+              detectionReason: cls.reason,
+            });
           }
-          if (!text && mofaParsed?.extractedTextSample) {
-            text = mofaParsed.extractedTextSample;
+        } else if (lower.endsWith('.pdf')) {
+          const buf = await file.arrayBuffer();
+          let text = '';
+          let parsedRecords: Record<string, any>[] = [];
+          let mofaReq: MofaVisaRequest | undefined;
+
+          try {
+            const pdfText = await extractPdfTextAndLines(buf);
+            text = pdfText.fullText || '';
+          } catch {
+            text = '';
           }
-        } catch {
-          // ignore
+
+          try {
+            const mofaParsed = await parseMofaDocument(buf, file.name);
+            if (
+              mofaParsed?.request &&
+              ((mofaParsed.request.beneficiaries?.length || 0) > 0 ||
+                (mofaParsed.request.flightDetails?.cargoItems?.length || 0) > 0)
+            ) {
+              mofaReq = mofaParsed.request;
+              parsedRecords = (mofaParsed.request.beneficiaries || []).map(b => ({
+                fullName: b.fullName || b.fullNameEn || '',
+                passportNumber: b.passportNumber || '',
+                idNumber: b.passportNumber || '',
+                nationality: b.nationality || 'اليمن',
+                visaType: mofaParsed.request!.requestType || '',
+                organization: mofaParsed.request!.organization || '',
+                additionalInfo: b.profession || '',
+                sourceFileName: file.name,
+              }));
+            }
+            if (!text && mofaParsed?.extractedTextSample) {
+              text = mofaParsed.extractedTextSample;
+            }
+          } catch {
+            // fallback to general PDF parser
+          }
+
+          if (!mofaReq && parsedRecords.length === 0) {
+            try {
+              const pdfDetails = await parsePdfWithDetails(file);
+              if (pdfDetails.records.length > 0) parsedRecords = pdfDetails.records;
+            } catch {
+              // ignore
+            }
+          }
+
+          const cols = parsedRecords.length > 0 ? Object.keys(parsedRecords[0]) : [];
+          const cls = await classifyAttachmentSmartly(file.name, text || file.name, cols, parsedRecords, Boolean(mofaReq));
+          newlyPrepared.push({
+            id: fileId,
+            fileName: file.name,
+            fileType: 'pdf',
+            textContent: text || `ملف PDF: ${file.name}`,
+            records: parsedRecords,
+            columns: cols,
+            detectedCategory: cls.category,
+            detectionReason: cls.reason,
+            mofaRequest: mofaReq,
+          });
+        } else if (file.type.startsWith('image/') || /\.(jpg|jpeg|png|webp|bmp)$/i.test(lower)) {
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.onerror = () => reject(new Error('فشل قراءة الصورة'));
+            reader.readAsDataURL(file);
+          });
+
+          let ocrRecords: Record<string, any>[] = [];
+          let ocrText = '';
+          try {
+            const imgRes = await parseImageDocument(file);
+            ocrText = imgRes.rawTextSample || '';
+            ocrRecords = imgRes.records || [];
+          } catch {
+            ocrText = '';
+          }
+
+          const cols = ocrRecords.length > 0 ? Object.keys(ocrRecords[0]) : [];
+          const cls = await classifyAttachmentSmartly(file.name, ocrText || file.name, cols, ocrRecords, false);
+          newlyPrepared.push({
+            id: fileId,
+            fileName: file.name,
+            fileType: 'image',
+            textContent: ocrText || `صورة مرفقة: ${file.name}`,
+            records: ocrRecords,
+            columns: cols,
+            detectedCategory: cls.category,
+            detectionReason: cls.reason,
+            imageBase64: dataUrl,
+            mimeType: file.type || 'image/jpeg',
+          });
+        } else {
+          const txt = await file.text();
+          const trimmed = txt.slice(0, 35000);
+          const parsedLinesRes = brain.parseUnstructuredOrHandwrittenLines(trimmed);
+          const cls = await classifyAttachmentSmartly(file.name, trimmed, [], parsedLinesRes.records, false);
+          newlyPrepared.push({
+            id: fileId,
+            fileName: file.name,
+            fileType: 'text',
+            textContent: trimmed,
+            records: parsedLinesRes.records,
+            columns: [],
+            detectedCategory: cls.category,
+            detectionReason: cls.reason,
+          });
         }
+      }
 
-        setPendingAttachment({
-          fileName: file.name,
-          fileType: 'pdf',
-          textContent: text || `ملف PDF: ${file.name}`,
-          records: parsedRecords,
-          columns: parsedRecords.length > 0 ? Object.keys(parsedRecords[0]) : [],
-        });
-        toast.success(`تم استخراج محتوى ملف PDF "${file.name}" وتجهيزه للتحليل`);
-      } else if (file.type.startsWith('image/') || /\.(jpg|jpeg|png|webp|bmp)$/i.test(lower)) {
-        const dataUrl = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result || ''));
-          reader.onerror = () => reject(new Error('فشل قراءة الصورة'));
-          reader.readAsDataURL(file);
-        });
-
-        let ocrRecords: Record<string, any>[] = [];
-        let ocrText = '';
-        try {
-          const imgRes = await parseImageDocument(file);
-          ocrText = imgRes.rawTextSample || '';
-          ocrRecords = imgRes.records || [];
-        } catch {
-          ocrText = '';
-        }
-
-        setPendingAttachment({
-          fileName: file.name,
-          fileType: 'image',
-          textContent: ocrText || `صورة مرفقة: ${file.name}`,
-          records: ocrRecords,
-          columns: ocrRecords.length > 0 ? Object.keys(ocrRecords[0]) : [],
-          imageBase64: dataUrl,
-          mimeType: file.type || 'image/jpeg',
-        });
-        toast.success(`تم إرفاق الصورة "${file.name}" وقراءة نصوصها`);
-      } else {
-        const txt = await file.text();
-        setPendingAttachment({
-          fileName: file.name,
-          fileType: 'text',
-          textContent: txt.slice(0, 35000),
-          records: [],
-          columns: [],
-        });
-        toast.success(`تم إرفاق الملف النصي "${file.name}"`);
+      if (newlyPrepared.length > 0) {
+        newlyPrepared.forEach(item => batchPayloadsRef.current.set(item.id, item));
+        setPendingAttachments(prev => [...prev, ...newlyPrepared]);
+        const totalExtracted = newlyPrepared.reduce((acc, f) => acc + f.records.length, 0);
+        toast.success(`تمت قراءة وتحليل (${newlyPrepared.length}) ملف — تم استخراج (${totalExtracted}) سجل وتحديد أقسامها.`);
       }
     } catch (err: any) {
-      toast.error(err?.message || 'تعذر قراءة الملف المرفق');
+      toast.error(err?.message || 'تعذر قراءة أحد الملفات المرفقة');
     } finally {
       setIsParsingAttachment(false);
+      setParsingStatusText('');
     }
+  };
+
+  const commitPreparedFileToDepartment = async (
+    att: PreparedAttachment,
+    overrideCategory?: UnifiedImportCategory
+  ): Promise<{ added: number; updated: number; moduleLabel: string }> => {
+    const targetCat = overrideCategory || att.detectedCategory || 'traveler';
+    if (targetCat === 'visa' && att.mofaRequest) {
+      addMofaRequest(att.mofaRequest);
+      const benCount = att.mofaRequest.beneficiaries?.length || 0;
+      const cargoCount = att.mofaRequest.flightDetails?.cargoItems?.length || 0;
+      notifySovereignDataUpdated('visa');
+      return {
+        added: Math.max(1, benCount + cargoCount),
+        updated: 0,
+        moduleLabel: CATEGORY_LABELS.visa,
+      };
+    }
+
+    if (!att.records || att.records.length === 0) {
+      return { added: 0, updated: 0, moduleLabel: CATEGORY_LABELS[targetCat] };
+    }
+
+    const res = await distributeRecordsToModuleAsync(targetCat, att.records, att.fileName);
+    return {
+      added: res.added,
+      updated: res.updated,
+      moduleLabel: res.moduleLabel,
+    };
   };
 
   const handleSendMessage = async (overrideText?: string) => {
     const rawText = (overrideText ?? inputText).trim();
-    if (!rawText && !pendingAttachment) return;
+    if (!rawText && pendingAttachments.length === 0) return;
 
+    const attachmentsToProcess = [...pendingAttachments];
     const effectiveText =
-      rawText || `قم بقراءة وتحليل وترجمة المرفق "${pendingAttachment?.fileName}" واستخراج البيانات واقتراح القسم المناسب لحفظه.`;
+      rawText ||
+      (attachmentsToProcess.length > 1
+        ? `قراءة وتحليل وتوجيه دفعة (${attachmentsToProcess.length}) ملفات إلى أقسامها الصحيحة${autoDepositBatch ? ' وإيداعها تلقائياً' : ''}.`
+        : `قم بقراءة وتحليل وترجمة المرفق "${attachmentsToProcess[0]?.fileName}" واستخراج البيانات واقتراح القسم المناسب لحفظه.`);
 
     const userMsg: BrainChatMessage = {
       id: `msg-u-${Date.now()}`,
       role: 'user',
       text: effectiveText,
       timestamp: new Date().toISOString(),
-      attachment: pendingAttachment
-        ? {
-            fileName: pendingAttachment.fileName,
-            fileType: pendingAttachment.fileType,
-            recordsCount: pendingAttachment.records.length,
-          }
-        : undefined,
+      attachment:
+        attachmentsToProcess.length === 1
+          ? {
+              fileName: attachmentsToProcess[0].fileName,
+              fileType: attachmentsToProcess[0].fileType,
+              recordsCount: attachmentsToProcess[0].records.length,
+              category: CATEGORY_LABELS[attachmentsToProcess[0].detectedCategory],
+            }
+          : undefined,
+      attachments:
+        attachmentsToProcess.length > 1
+          ? attachmentsToProcess.map(a => ({
+              fileName: a.fileName,
+              fileType: a.fileType,
+              recordsCount: a.records.length,
+              category: CATEGORY_LABELS[a.detectedCategory],
+            }))
+          : undefined,
     };
 
     const nextHistory = brain.appendChatMessage(userMsg);
     setMessages([...nextHistory]);
     if (!overrideText) setInputText('');
-
-    const attachedToSend = pendingAttachment;
-    setPendingAttachment(null);
+    setPendingAttachments([]);
     setIsSending(true);
 
     try {
+      // Multi-file OR auto-deposit batch pipeline inside Smart Brain
+      if (attachmentsToProcess.length > 1 || (attachmentsToProcess.length === 1 && autoDepositBatch)) {
+        const batchResults: BrainBatchFileAnalysis[] = [];
+        let grandAdded = 0;
+        let grandUpdated = 0;
+
+        for (const att of attachmentsToProcess) {
+          const analysisItem: BrainBatchFileAnalysis = {
+            fileId: att.id,
+            fileName: att.fileName,
+            fileType: att.fileType,
+            suggestedCategory: att.detectedCategory,
+            suggestedModuleLabel: CATEGORY_LABELS[att.detectedCategory],
+            reason: att.detectionReason,
+            recordsCount: att.mofaRequest
+              ? Math.max(att.records.length, (att.mofaRequest.beneficiaries?.length || 0) + (att.mofaRequest.flightDetails?.cargoItems?.length || 0))
+              : att.records.length,
+            rejectedCount: att.rejectedCount,
+            isMofaRequest: Boolean(att.mofaRequest),
+            deposited: false,
+          };
+
+          if (autoDepositBatch) {
+            const res = await commitPreparedFileToDepartment(att);
+            analysisItem.deposited = true;
+            analysisItem.addedCount = res.added;
+            analysisItem.updatedCount = res.updated;
+            grandAdded += res.added;
+            grandUpdated += res.updated;
+          }
+
+          batchResults.push(analysisItem);
+        }
+
+        const lines = batchResults.map((b, idx) => {
+          const statusPart = b.deposited
+            ? `✅ تم الإيداع (${b.addedCount || 0} جديد، ${b.updatedCount || 0} محدّث)`
+            : `⏳ جاهز للإيداع (${b.recordsCount} سجل)`;
+          return `${idx + 1}. "${b.fileName}" ← [${b.suggestedModuleLabel}] — ${statusPart} (${b.reason})`;
+        });
+
+        const summaryHeader = autoDepositBatch
+          ? `تمت قراءة وتحليل (${batchResults.length}) ملف وتوزيعها وإضافتها تلقائياً في أقسامها الصحيحة (إجمالي: ${grandAdded} سجل جديد، ${grandUpdated} سجل محدّث):`
+          : `تمت قراءة وتحليل (${batchResults.length}) ملف وتحديد القسم الصحيح لكل ملف. راجع النتائج أدناه ثم اضغط "اعتماد وإيداع كل الملفات" للحفظ:`;
+
+        const assistantMsg: BrainChatMessage = {
+          id: `msg-a-${Date.now() + 1}`,
+          role: 'assistant',
+          text: `${summaryHeader}\n\n${lines.join('\n')}`,
+          timestamp: new Date().toISOString(),
+          batchAnalyses: batchResults,
+          suggestedCategory: batchResults[0]?.suggestedCategory,
+          suggestedModuleLabel: batchResults[0]?.suggestedModuleLabel,
+          extractedRecords: attachmentsToProcess.flatMap(a => a.records).slice(0, 20),
+          mode: 'local',
+        };
+
+        const afterReply = brain.appendChatMessage(assistantMsg);
+        setMessages([...afterReply]);
+        if (autoDepositBatch && (grandAdded > 0 || grandUpdated > 0)) {
+          toast.success(`تم إيداع (${grandAdded}) سجل جديد وتحديث (${grandUpdated}) سجل عبر الدماغ الذكي`);
+        }
+        return;
+      }
+
+      // Single conversational attachment or text-only Q&A
+      const attachedToSend = attachmentsToProcess[0];
       const response = await chatWithEvolvingBrain({
         message: effectiveText,
         history: nextHistory.slice(-10).map(m => ({ role: m.role, text: m.text })),
@@ -306,12 +556,29 @@ export default function SmartBrainHub() {
         brainContext: brain.buildBrainSystemContext(),
       });
 
-      const mergedRecords =
+      const fullRecords =
         response.extractedRecords && response.extractedRecords.length > 0
           ? response.extractedRecords
-          : attachedToSend?.records && attachedToSend.records.length > 0
-            ? attachedToSend.records.slice(0, 50)
-            : undefined;
+          : attachedToSend?.records || [];
+
+      const singleBatch = attachedToSend
+        ? [
+            {
+              fileId: attachedToSend.id,
+              fileName: attachedToSend.fileName,
+              fileType: attachedToSend.fileType,
+              suggestedCategory: response.suggestedCategory || attachedToSend.detectedCategory,
+              suggestedModuleLabel:
+                response.suggestedModuleLabel ||
+                CATEGORY_LABELS[mapCategoryToUnified(response.suggestedCategory || attachedToSend.detectedCategory)],
+              reason: response.suggestedModuleReason || attachedToSend.detectionReason,
+              recordsCount: fullRecords.length,
+              rejectedCount: attachedToSend.rejectedCount,
+              isMofaRequest: Boolean(attachedToSend.mofaRequest),
+              deposited: false,
+            },
+          ]
+        : undefined;
 
       const assistantMsg: BrainChatMessage = {
         id: `msg-a-${Date.now() + 1}`,
@@ -319,12 +586,13 @@ export default function SmartBrainHub() {
         text: response.replyAr,
         timestamp: new Date().toISOString(),
         translatedText: response.translatedText,
-        suggestedCategory: response.suggestedCategory,
+        suggestedCategory: response.suggestedCategory || attachedToSend?.detectedCategory,
         suggestedModuleLabel:
           response.suggestedModuleLabel ||
-          (response.suggestedCategory ? CATEGORY_LABELS[mapCategoryToUnified(response.suggestedCategory)] : undefined),
-        suggestedModuleReason: response.suggestedModuleReason,
-        extractedRecords: mergedRecords,
+          CATEGORY_LABELS[mapCategoryToUnified(response.suggestedCategory || attachedToSend?.detectedCategory)],
+        suggestedModuleReason: response.suggestedModuleReason || attachedToSend?.detectionReason,
+        extractedRecords: fullRecords.length > 0 ? fullRecords.slice(0, 50) : undefined,
+        batchAnalyses: singleBatch,
         learnedRuleProposal: response.learnedRuleProposal,
         learnedFactProposal: response.learnedFactProposal
           ? {
@@ -342,6 +610,72 @@ export default function SmartBrainHub() {
     } finally {
       setIsSending(false);
     }
+  };
+
+  const handleDepositBatchFiles = async (msg: BrainChatMessage) => {
+    if (!msg.batchAnalyses || msg.batchAnalyses.length === 0) return;
+    setSavingMsgId(msg.id);
+    try {
+      const updatedAnalyses: BrainBatchFileAnalysis[] = [];
+      let totalAdded = 0;
+      let totalUpdated = 0;
+
+      for (const item of msg.batchAnalyses) {
+        if (item.deposited) {
+          updatedAnalyses.push(item);
+          continue;
+        }
+        const cached = batchPayloadsRef.current.get(item.fileId);
+        const cat = mapCategoryToUnified(item.suggestedCategory);
+        if (cached) {
+          const res = await commitPreparedFileToDepartment(cached, cat);
+          totalAdded += res.added;
+          totalUpdated += res.updated;
+          updatedAnalyses.push({
+            ...item,
+            deposited: true,
+            addedCount: res.added,
+            updatedCount: res.updated,
+          });
+        } else if (msg.extractedRecords && msg.extractedRecords.length > 0) {
+          const res = await distributeRecordsToModuleAsync(cat, msg.extractedRecords, item.fileName);
+          totalAdded += res.added;
+          totalUpdated += res.updated;
+          updatedAnalyses.push({
+            ...item,
+            deposited: true,
+            addedCount: res.added,
+            updatedCount: res.updated,
+          });
+        } else {
+          updatedAnalyses.push(item);
+        }
+      }
+
+      const afterUpdate = brain.updateBatchMessageAnalyses(msg.id, updatedAnalyses);
+      setMessages([...afterUpdate]);
+      toast.success(`تم اعتماد وإيداع الدفعة: ${totalAdded} سجل جديد و ${totalUpdated} سجل محدّث في الأقسام الصحيحة!`);
+    } catch (err: any) {
+      toast.error(err?.message || 'تعذر إيداع بعض الملفات');
+    } finally {
+      setSavingMsgId(null);
+    }
+  };
+
+  const handleChangeBatchFileCategory = (msgId: string, fileId: string, nextCat: string) => {
+    const targetMsg = messages.find(m => m.id === msgId);
+    if (!targetMsg?.batchAnalyses) return;
+    const updated = targetMsg.batchAnalyses.map(item =>
+      item.fileId === fileId
+        ? {
+            ...item,
+            suggestedCategory: nextCat,
+            suggestedModuleLabel: CATEGORY_LABELS[mapCategoryToUnified(nextCat)],
+          }
+        : item
+    );
+    const afterUpdate = brain.updateBatchMessageAnalyses(msgId, updated);
+    setMessages([...afterUpdate]);
   };
 
   const handleSaveProposedRule = (msg: BrainChatMessage) => {
@@ -489,7 +823,7 @@ export default function SmartBrainHub() {
                 </span>
               </div>
               <p className="text-xs sm:text-sm text-slate-600 mt-1 leading-relaxed">
-                ذكاء اصطناعي قابل للتعلم والتطور بقاعدة بياناته الخاصة (محلياً + متزامن سحابياً)، يحلل الوثائق ويترجمها ويستخرج سجلاتها ويقترح مكان إيداعها ويتعلم من توجيهاتك مباشرة.
+                ذكاء اصطناعي محلي مدمج (يعمل تلقائياً بدون الحاجة لأي مفتاح API)، يحلل الوثائق ويترجمها ويستخرج سجلاتها ويودع عدة ملفات دفعة واحدة في أقسامها الصحيحة.
               </p>
             </div>
           </div>
@@ -674,7 +1008,7 @@ export default function SmartBrainHub() {
                             <BrainCircuit className="h-4 w-4 text-indigo-600" />
                             <span>الدماغ السيادي المتطور</span>
                             <span className="bg-white border border-indigo-200 text-indigo-700 px-2 py-0.5 rounded-md font-bold">
-                              {msg.mode === 'gemini' ? 'محرك سحابي + ذاكرة محلية' : 'محرك محلي أوفلاين'}
+                              ذكاء محلي سيادي (بدون مفتاح)
                             </span>
                           </>
                         )}
@@ -707,9 +1041,82 @@ export default function SmartBrainHub() {
                       </div>
                     )}
 
+                    {msg.attachments && msg.attachments.length > 0 && (
+                      <div className="space-y-1.5">
+                        {msg.attachments.map((att, idx) => (
+                          <div key={idx} className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-700">
+                            <span className="truncate">📎 {att.fileName}</span>
+                            <span className="text-[11px] text-indigo-700 shrink-0">
+                              {att.category || ''} {att.recordsCount > 0 ? `(${att.recordsCount} سجل)` : ''}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
                     <p className="text-xs sm:text-sm whitespace-pre-wrap leading-relaxed font-medium text-slate-800">
                       {msg.text}
                     </p>
+
+                    {/* Batch Multi-File Routing & Deposit Card */}
+                    {msg.batchAnalyses && msg.batchAnalyses.length > 0 && (
+                      <div className="bg-emerald-50/60 border border-emerald-200 rounded-xl p-3.5 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-black text-emerald-950 flex items-center gap-1.5">
+                            <FolderOutput className="h-4 w-4 text-emerald-700" />
+                            خطة توزيع وإيداع الملفات حسب أقسامها ({msg.batchAnalyses.length} ملف)
+                          </span>
+                          {msg.batchAnalyses.some(b => !b.deposited) && (
+                            <Button
+                              size="sm"
+                              onClick={() => void handleDepositBatchFiles(msg)}
+                              disabled={savingMsgId === msg.id}
+                              className="rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold gap-1.5"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              <span>
+                                {savingMsgId === msg.id ? 'جاري إيداع الدفعة...' : 'اعتماد وإيداع كل الملفات في أقسامها الآن'}
+                              </span>
+                            </Button>
+                          )}
+                        </div>
+                        <div className="space-y-2">
+                          {msg.batchAnalyses.map(item => (
+                            <div
+                              key={item.fileId}
+                              className="bg-white border border-emerald-200 rounded-xl p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <p className="font-black text-slate-900 truncate">{item.fileName}</p>
+                                <p className="text-[11px] text-slate-500">
+                                  {item.recordsCount} سجل صالح
+                                  {item.rejectedCount ? ` • ${item.rejectedCount} مرفوض` : ''} • {item.reason}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                {item.deposited ? (
+                                  <span className="bg-emerald-100 text-emerald-800 border border-emerald-200 px-2.5 py-1 rounded-lg font-bold text-[11px]">
+                                    ✅ أُودِع في {item.suggestedModuleLabel} ({item.addedCount || 0} جديد / {item.updatedCount || 0} محدّث)
+                                  </span>
+                                ) : (
+                                  <select
+                                    value={mapCategoryToUnified(item.suggestedCategory)}
+                                    onChange={e => handleChangeBatchFileCategory(msg.id, item.fileId, e.target.value)}
+                                    className="bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-800"
+                                  >
+                                    {Object.entries(CATEGORY_LABELS).map(([k, lbl]) => (
+                                      <option key={k} value={k}>
+                                        {lbl}
+                                      </option>
+                                    ))}
+                                  </select>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
 
                     {/* Translation Result Card */}
                     {msg.translatedText && (
@@ -724,8 +1131,8 @@ export default function SmartBrainHub() {
                       </div>
                     )}
 
-                    {/* Module Routing Recommendation + Instant Save */}
-                    {msg.suggestedCategory && (
+                    {/* Module Routing Recommendation + Instant Save (Single non-batch message) */}
+                    {msg.suggestedCategory && (!msg.batchAnalyses || msg.batchAnalyses.length === 0) && (
                       <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3.5 space-y-2.5">
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                           <div className="flex items-center gap-2 text-xs font-black text-emerald-900">
@@ -863,26 +1270,43 @@ export default function SmartBrainHub() {
             )}
           </div>
 
-          {/* Pending Attachment Chip */}
-          {pendingAttachment && (
-            <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-3 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 text-xs font-bold text-indigo-950 min-w-0">
-                <Paperclip className="h-4 w-4 text-indigo-600 shrink-0" />
-                <span className="truncate">{pendingAttachment.fileName}</span>
-                {pendingAttachment.records.length > 0 && (
-                  <span className="bg-white px-2 py-0.5 rounded-md text-emerald-700 border border-emerald-200">
-                    {pendingAttachment.records.length} سجل
-                  </span>
-                )}
+          {/* Pending Attachments Queue */}
+          {pendingAttachments.length > 0 && (
+            <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs font-black text-indigo-950">
+                <span>ملفات جاهزة للتحليل والتصنيف ({pendingAttachments.length})</span>
+                <button
+                  type="button"
+                  onClick={() => setPendingAttachments([])}
+                  className="text-rose-600 hover:underline font-bold"
+                >
+                  إزالة الكل
+                </button>
               </div>
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => setPendingAttachment(null)}
-                className="h-7 w-7 text-slate-500 hover:text-rose-600"
-              >
-                <X className="h-4 w-4" />
-              </Button>
+              <div className="space-y-1.5">
+                {pendingAttachments.map(att => (
+                  <div
+                    key={att.id}
+                    className="bg-white border border-indigo-200 rounded-xl px-3 py-1.5 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Paperclip className="h-3.5 w-3.5 text-indigo-600 shrink-0" />
+                      <span className="font-bold text-slate-900 truncate">{att.fileName}</span>
+                      <span className="bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-md font-bold text-[11px] shrink-0">
+                        ← {CATEGORY_LABELS[att.detectedCategory]} ({att.records.length} سجل)
+                      </span>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => setPendingAttachments(prev => prev.filter(p => p.id !== att.id))}
+                      className="h-6 w-6 text-slate-500 hover:text-rose-600 shrink-0"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 
@@ -898,16 +1322,17 @@ export default function SmartBrainHub() {
                   void handleSendMessage();
                 }
               }}
-              placeholder="اكتب سؤالك، أو الصق نصاً إنجليزياً/عربياً للتحليل والترجمة، أو اكتب: تعلم أن [القاعدة]..."
+              placeholder="اكتب سؤالك، أو أرفق عدة ملفات (Excel / PDF / صور) معاً ليقرأها الدماغ ويوجّه كل ملف لقسمه الصحيح ويضيفها..."
               className="w-full bg-white border border-slate-200 rounded-xl p-3 text-xs sm:text-sm outline-none focus:ring-2 focus:ring-primary/20 resize-y"
             />
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-3">
                 <input
                   ref={fileInputRef}
                   type="file"
+                  multiple
                   accept=".xlsx,.xls,.csv,.pdf,.txt,.jpg,.jpeg,.png,.webp"
-                  onChange={handleAttachFile}
+                  onChange={handleAttachFiles}
                   className="hidden"
                 />
                 <Button
@@ -919,17 +1344,30 @@ export default function SmartBrainHub() {
                   className="rounded-xl gap-2 text-xs font-bold bg-white"
                 >
                   <Paperclip className="h-4 w-4 text-indigo-600" />
-                  <span>{isParsingAttachment ? 'جاري قراءة الملف...' : 'إرفاق ملف (Excel / PDF / صورة)'}</span>
+                  <span>
+                    {isParsingAttachment
+                      ? parsingStatusText || 'جاري قراءة الملفات...'
+                      : 'إرفاق عدة ملفات (Excel / PDF / صور)'}
+                  </span>
                 </Button>
+                <label className="flex items-center gap-1.5 text-xs font-bold text-slate-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={autoDepositBatch}
+                    onChange={e => setAutoDepositBatch(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span>إيداع تلقائي في الأقسام الصحيحة بعد التحليل</span>
+                </label>
               </div>
               <Button
                 type="button"
-                disabled={isSending || (!inputText.trim() && !pendingAttachment)}
+                disabled={isSending || (!inputText.trim() && pendingAttachments.length === 0)}
                 onClick={() => void handleSendMessage()}
                 className="rounded-xl gap-2 text-xs sm:text-sm font-bold px-5"
               >
                 {isSending ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                <span>{isSending ? 'جاري التحليل والرد...' : 'إرسال للدماغ الذكي'}</span>
+                <span>{isSending ? 'جاري التحليل والتوجيه...' : 'تحليل وإرسال للدماغ الذكي'}</span>
               </Button>
             </div>
           </div>

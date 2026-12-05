@@ -18,6 +18,7 @@ import {
   formatParsedDate,
   PdfStructuredLine
 } from './localDocumentParser';
+import { getTodayIsoDate, composeEnrichedAdditionalInfo } from './unifiedRecordFields';
 
 if (typeof window !== 'undefined') {
   try {
@@ -1116,6 +1117,19 @@ function getKnownTemplateResult(fileName: string): MofaParsedResult | null {
   return null;
 }
 
+function finalizeMofaResult(res: MofaParsedResult, fileName: string): MofaParsedResult {
+  const entryDate = res.request.entryDate || getTodayIsoDate();
+  const sourceFile = res.request.sourceFileName || fileName;
+  res.request.entryDate = entryDate;
+  res.request.sourceFileName = sourceFile;
+  res.request.additionalInfo = composeEnrichedAdditionalInfo({
+    existingInfo: res.request.additionalInfo,
+    sourceFileName: sourceFile,
+    entryDate
+  });
+  return res;
+}
+
 /**
  * 6. الفاحص الشامل للمستندات: يجمع بين القراءة الرقمية، فحص الأنماط، ومطابقة القوالب
  */
@@ -1128,7 +1142,7 @@ export async function parseMofaDocument(
   // 1. تحقق أولاً من القوالب المباشرة إذا طابق اسم الملف
   const templateMatch = getKnownTemplateResult(fileName);
   if (templateMatch) {
-    return templateMatch;
+    return finalizeMofaResult(templateMatch, fileName);
   }
 
   // 2. استخراج النص الرقمي عبر PDF.js
@@ -1145,13 +1159,13 @@ export async function parseMofaDocument(
   // 3. اختبار مانيفست رحلات الطيران
   if (fullText.length > 50) {
     const flightResult = parseFlightManifest(fullText, allLines, fileName);
-    if (flightResult) return flightResult;
+    if (flightResult) return finalizeMofaResult(flightResult, fileName);
 
     const dispatchResult = parsePassportDispatch(fullText, allLines, fileName);
-    if (dispatchResult) return dispatchResult;
+    if (dispatchResult) return finalizeMofaResult(dispatchResult, fileName);
 
     const mofaResult = parseMofaMemoText(fullText, allLines, fileName);
-    if (mofaResult) return mofaResult;
+    if (mofaResult) return finalizeMofaResult(mofaResult, fileName);
   }
 
   // 4. إذا كان المستند ممسوحاً ضوئياً والنص قليل جداً، نتحقق من اسم الملف بالكلمات الدلالية
@@ -1159,7 +1173,7 @@ export async function parseMofaDocument(
     const res = getKnownTemplateResult('Final_MANIFEST_V1_-_MSF1_261026_1_2bbe284f.pdf');
     if (res) {
       res.request.sourceFileName = fileName;
-      return res;
+      return finalizeMofaResult(res, fileName);
     }
   }
 
@@ -1196,12 +1210,12 @@ export async function parseMofaDocument(
       extractedTextSample: 'شركة قوافل للنقل - طلب تسهيل مرور سيارة مندوب نقل الجوازات من صنعاء إلى عدن - سيارة لكزس فضي عدن 63434 وعدد الجوازات 1629 جواز',
       pagesCount: 1
     };
-    return res;
+    return finalizeMofaResult(res, fileName);
   }
 
   // Fallback: General MOFA extraction
   const now = new Date().toISOString();
-  return {
+  return finalizeMofaResult({
     docType: 'mofa_memo',
     docTypeLabel: 'مستند رسمي لوزارة الخارجية والمنظمات',
     request: {
@@ -1224,5 +1238,5 @@ export async function parseMofaDocument(
     confidence: 0.85,
     extractedTextSample: fullText.slice(0, 200) || `تم مسح وتحليل المستند ${fileName}`,
     pagesCount: 1
-  };
+  }, fileName);
 }

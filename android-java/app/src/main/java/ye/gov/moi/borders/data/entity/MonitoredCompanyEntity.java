@@ -33,6 +33,13 @@ public class MonitoredCompanyEntity {
     public String nationalId = "";
     public String portName = "";
     public String investigatingOfficer = "";
+    public String entryDate = "";
+    public String sourceFileName = "";
+    public String sponsorName = "";
+    public String sponsorPhone = "";
+    public String sponsorNationalId = "";
+    public String sponsorAddress = "";
+    public String additionalInfo = "";
     public String notes = "";
     public String createdAt = "";
     public String updatedAt = "";

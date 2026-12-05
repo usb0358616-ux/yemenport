@@ -37,7 +37,7 @@ import {
   phoneticTokenOverlapScore
 } from '@/lib/identityForensics';
 import { GovernanceApprovalStage, PreEntryPermitAndOsint } from '@/lib/types';
-import { syncUnifiedCommonFields } from '@/lib/unifiedRecordFields';
+import { syncUnifiedCommonFields, getTodayIsoDate } from '@/lib/unifiedRecordFields';
 import { UnifiedCommonFieldsSection } from '@/components/UnifiedCommonFieldsSection';
 
 export default function PreEntryOsintPage() {
@@ -67,6 +67,9 @@ export default function PreEntryOsintPage() {
   const [visitPurpose, setVisitPurpose] = useState('');
   const [localSponsorName, setLocalSponsorName] = useState('');
   const [localSponsorPhone, setLocalSponsorPhone] = useState('');
+  const [localSponsorNationalId, setLocalSponsorNationalId] = useState('');
+  const [localSponsorAddress, setLocalSponsorAddress] = useState('');
+  const [entryDate, setEntryDate] = useState(() => getTodayIsoDate());
   const [osintSummary, setOsintSummary] = useState('');
   const [travelerPhone, setTravelerPhone] = useState('');
   const [investigatingOfficer, setInvestigatingOfficer] = useState(user?.name || '');
@@ -161,6 +164,9 @@ export default function PreEntryOsintPage() {
         visitPurpose: visitPurpose.trim() || 'زيارة عمل / مهمة',
         localSponsorName: localSponsorName.trim(),
         localSponsorPhone: localSponsorPhone.trim() || '770000000',
+        localSponsorNationalId: localSponsorNationalId.trim() || undefined,
+        localSponsorAddress: localSponsorAddress.trim() || undefined,
+        entryDate: entryDate || getTodayIsoDate(),
         phone: travelerPhone.trim() || localSponsorPhone.trim() || undefined,
         investigatingOfficer: investigatingOfficer.trim() || user?.name || 'موظف إدخال البيانات',
         notes: unifiedNotes.trim() || undefined,
@@ -184,7 +190,8 @@ export default function PreEntryOsintPage() {
         portKey: 'entryPort',
         governorateKey: 'destinationGovernorate',
         officerKey: 'enteredBy'
-      }
+      },
+      { enrichAdditionalInfo: true }
     );
 
     const next = [newPermit, ...permits];
@@ -203,6 +210,9 @@ export default function PreEntryOsintPage() {
     setPassportNumber('');
     setNationalId('');
     setVisitPurpose('');
+    setLocalSponsorNationalId('');
+    setLocalSponsorAddress('');
+    setEntryDate(getTodayIsoDate());
     setOsintSummary('');
     setTravelerPhone('');
     setUnifiedNotes('');
@@ -411,6 +421,14 @@ export default function PreEntryOsintPage() {
                   <Input value={localSponsorPhone} onChange={e => setLocalSponsorPhone(e.target.value)} placeholder="77xxxxxxx" dir="ltr" />
                 </div>
                 <div className="space-y-1">
+                  <label className="text-xs font-bold">هوية الكفيل / الضامن المحلي</label>
+                  <Input value={localSponsorNationalId} onChange={e => setLocalSponsorNationalId(e.target.value)} placeholder="الرقم الوطني للضامن" dir="ltr" />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-bold">عنوان الكفيل / الضامن المحلي</label>
+                  <Input value={localSponsorAddress} onChange={e => setLocalSponsorAddress(e.target.value)} placeholder="المحافظة / الحي" />
+                </div>
+                <div className="space-y-1">
                   <label className="text-xs font-bold">الغرض وخط السير</label>
                   <Input value={visitPurpose} onChange={e => setVisitPurpose(e.target.value)} placeholder="اذكر المناطق المقصودة..." />
                 </div>
@@ -423,11 +441,13 @@ export default function PreEntryOsintPage() {
 
               <UnifiedCommonFieldsSection
                 values={{
+                  entryDate,
                   phone: travelerPhone,
                   investigatingOfficer,
                   notes: unifiedNotes
                 }}
                 onChange={(patch) => {
+                  if (patch.entryDate !== undefined) setEntryDate(patch.entryDate);
                   if (patch.phone !== undefined) setTravelerPhone(patch.phone);
                   if (patch.investigatingOfficer !== undefined) setInvestigatingOfficer(patch.investigatingOfficer);
                   if (patch.notes !== undefined) setUnifiedNotes(patch.notes);
@@ -435,6 +455,8 @@ export default function PreEntryOsintPage() {
                 showNationalId={false}
                 showGovernorate={false}
                 showPortName={false}
+                showSponsorFields={false}
+                showEntryDate={true}
                 showPhone={true}
                 showOfficer={true}
                 showNotes={true}
@@ -541,7 +563,11 @@ export default function PreEntryOsintPage() {
                       <div>الجواز: <strong className="font-mono text-slate-900">{permit.passportNumber}</strong></div>
                       <div>الجنسية: <strong className="text-slate-900">{permit.nationality}</strong></div>
                       <div>المنفذ / الوجهة: <strong className="text-slate-900">{permit.entryPort} ← {permit.destinationGovernorate}</strong></div>
-                      <div>الضامن المحلي: <strong className="text-slate-900">{permit.localSponsorName}</strong></div>
+                      <div>الضامن / الكفيل: <strong className="text-slate-900">{permit.sponsorName || permit.localSponsorName}</strong> ({permit.sponsorPhone || permit.localSponsorPhone || '-'})</div>
+                      <div>تاريخ الإدخال: <strong className="font-mono text-slate-900">{permit.entryDate || permit.enteredAt?.slice(0, 10) || '-'}</strong></div>
+                      {permit.sourceFileName && (
+                        <div>الملف المستورد: <strong className="text-indigo-800">{permit.sourceFileName}</strong></div>
+                      )}
                     </div>
 
                     {idAudit.isSuspicious000 && (
@@ -554,6 +580,11 @@ export default function PreEntryOsintPage() {
                     <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-xs space-y-1">
                       <p className="font-bold text-slate-800">خلاصة فحص المصادر المفتوحة (OSINT):</p>
                       <p className="text-slate-600 leading-relaxed">{permit.osintFindingsSummary}</p>
+                      {(permit.additionalInfo || permit.notes) && (
+                        <p className="text-slate-700 leading-relaxed whitespace-pre-line pt-1 border-t border-slate-200/80">
+                          {permit.additionalInfo || permit.notes}
+                        </p>
+                      )}
                       {permit.osintAdvisoryFlags.length > 0 && (
                         <div className="flex flex-wrap gap-1.5 pt-1">
                           {permit.osintAdvisoryFlags.map((flag, idx) => (

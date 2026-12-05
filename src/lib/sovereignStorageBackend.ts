@@ -331,6 +331,24 @@ export function kvRemove(key: string): void {
   }
 }
 
+export function kvKeysByPrefix(prefix: string): string[] {
+  const keys = new Set<string>();
+  for (const k of memoryCache.keys()) {
+    if (k.startsWith(prefix)) keys.add(k);
+  }
+  if (canUseLocalStorage()) {
+    try {
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const k = window.localStorage.key(i);
+        if (k && k.startsWith(prefix)) keys.add(k);
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return Array.from(keys);
+}
+
 export function isBulkStorageKey(key: string): boolean {
   return BULK_KEYS.has(key);
 }

@@ -688,3 +688,196 @@ export function isStrictValidPersonRecord(rec: any): StrictPersonValidationResul
   };
 }
 
+export type DepartmentValidationCategory =
+  | 'traveler'
+  | 'visa'
+  | 'report'
+  | 'seizure'
+  | 'foreigner'
+  | 'migrant'
+  | 'refugee'
+  | 'permit'
+  | 'correspondence';
+
+export interface DepartmentValidationResult {
+  isValid: boolean;
+  fullName: string;
+  idNumber: string;
+  firstName: string;
+  secondName: string;
+  thirdName: string;
+  fourthName: string;
+  lastName: string;
+  reasons: string[];
+  warningNote?: string;
+}
+
+/**
+ * بوابة تحقق مرنة تراعي طبيعة كل قسم:
+ * - المسافرون / المضبوطات / الوافدون: يشترطون اسماً حقيقياً + رقم وثيقة صالح.
+ * - المهاجرون غير النظاميين واللاجئون: يُقبلون بالاسم الثنائي/الرباعي حتى بدون رقم جواز (مع وسم تحذيري).
+ * - المكاتبات / التصاريح / البلاغات: تُقبل بالاسم أو الموضوع أو اسم الجهة/الوفد.
+ * - مذكرات الخارجية: تُقبل بالاسم+جواز أو إذا كانت بيانات شحنة/مذكرة.
+ */
+export function validateRecordForDepartment(
+  rec: any,
+  category: DepartmentValidationCategory = 'traveler'
+): DepartmentValidationResult {
+  if (!rec || typeof rec !== 'object') {
+    return {
+      isValid: false,
+      fullName: '',
+      idNumber: '',
+      firstName: '',
+      secondName: '',
+      thirdName: '',
+      fourthName: '',
+      lastName: '',
+      reasons: ['صف فارغ أو غير مقروء']
+    };
+  }
+
+  const rawJoinedName = cleanArabicText(
+    rec.fullName ||
+      rec.travelerName ||
+      [rec.firstName, rec.secondName, rec.thirdName, rec.fourthName, rec.lastName]
+        .map(v => (v ? String(v).trim() : ''))
+        .filter(Boolean)
+        .join(' ') ||
+      rec.passportName ||
+      ''
+  );
+
+  const nameRes = extractAndValidatePersonName(rawJoinedName, {
+    allowEnglish: true,
+    requireTwoWords: true
+  });
+
+  const rawIdCandidate = toWesternDigits(
+    String(rec.idNumber || rec.passportNumber || rec.nationalId || '')
+  )
+    .replace(/\.0+$/, '')
+    .trim();
+
+  const resolvedId = isValidPassportOrDocNumber(rawIdCandidate)
+    ? rawIdCandidate.replace(/\s+/g, '')
+    : nameRes.extractedEmbeddedId && isValidPassportOrDocNumber(nameRes.extractedEmbeddedId)
+    ? nameRes.extractedEmbeddedId
+    : '';
+
+  const reasons: string[] = [];
+
+  // أقسام غير فردية (بلاغات / مكاتبات / تصاريح)
+  if (category === 'report' || category === 'correspondence' || category === 'permit') {
+    const docTitle = cleanArabicText(
+      rec.title || rec.subject || rec.sendingAuthority || rec.delegationName || rec.agency || ''
+    );
+    if (nameRes.isValid && nameRes.fullName) {
+      return {
+        isValid: true,
+        fullName: nameRes.fullName,
+        idNumber: resolvedId,
+        firstName: nameRes.firstName,
+        secondName: nameRes.secondName,
+        thirdName: nameRes.thirdName,
+        fourthName: nameRes.fourthName,
+        lastName: nameRes.lastName,
+        reasons: [],
+        warningNote: !resolvedId ? 'مدرج بدون رقم جواز فردي (معاملة/تقرير)' : undefined
+      };
+    }
+    if (docTitle && docTitle.length >= 3) {
+      const titleParts = splitFullNameParts(docTitle);
+      return {
+        isValid: true,
+        fullName: docTitle,
+        idNumber: resolvedId,
+        ...titleParts,
+        reasons: [],
+        warningNote: 'سجل جهة / موضوع إداري'
+      };
+    }
+    reasons.push('يفتقد لاسم الشخص أو عنوان الجهة/الموضوع');
+    return {
+      isValid: false,
+      fullName: '',
+      idNumber: resolvedId,
+      firstName: '',
+      secondName: '',
+      thirdName: '',
+      fourthName: '',
+      lastName: '',
+      reasons
+    };
+  }
+
+  // المهاجرون واللاجئون: لا يُشترط رقم جواز إذا وُجد اسم إنسان مكتمل
+  if (category === 'migrant' || category === 'refugee') {
+    if (!nameRes.isValid || !nameRes.fullName) {
+      reasons.push(nameRes.rejectionReason || 'الاسم غير مكتمل أو غير صالح');
+      return {
+        isValid: false,
+        fullName: '',
+        idNumber: resolvedId,
+        firstName: '',
+        secondName: '',
+        thirdName: '',
+        fourthName: '',
+        lastName: '',
+        reasons
+      };
+    }
+    return {
+      isValid: true,
+      fullName: nameRes.fullName,
+      idNumber: resolvedId,
+      firstName: nameRes.firstName,
+      secondName: nameRes.secondName,
+      thirdName: nameRes.thirdName,
+      fourthName: nameRes.fourthName,
+      lastName: nameRes.lastName,
+      reasons: [],
+      warningNote: !resolvedId ? 'لا يحمل رقم وثيقة (مهاجر/لاجئ)' : undefined
+    };
+  }
+
+  // المسافرون / المضبوطات / الوافدون / التأشيرات: الفحص الصارم مع إبراز السبب الدقيق للمستبعدات
+  if (!nameRes.isValid || !nameRes.fullName) {
+    reasons.push(nameRes.rejectionReason || 'الاسم ناقص (أقل من كلمتين أو يحتوي كلمات غير اسمية)');
+  }
+  if (!resolvedId) {
+    if (!rawIdCandidate) {
+      reasons.push('رقم الجواز / الوثيقة مفقود');
+    } else {
+      reasons.push(`رقم الوثيقة غير قياسي أو هاتف (${rawIdCandidate})`);
+    }
+  }
+
+  if (reasons.length > 0) {
+    return {
+      isValid: false,
+      fullName: nameRes.fullName || rawJoinedName,
+      idNumber: resolvedId || rawIdCandidate,
+      firstName: nameRes.firstName,
+      secondName: nameRes.secondName,
+      thirdName: nameRes.thirdName,
+      fourthName: nameRes.fourthName,
+      lastName: nameRes.lastName,
+      reasons
+    };
+  }
+
+  return {
+    isValid: true,
+    fullName: nameRes.fullName,
+    idNumber: resolvedId,
+    firstName: nameRes.firstName,
+    secondName: nameRes.secondName,
+    thirdName: nameRes.thirdName,
+    fourthName: nameRes.fourthName,
+    lastName: nameRes.lastName,
+    reasons: []
+  };
+}
+
+

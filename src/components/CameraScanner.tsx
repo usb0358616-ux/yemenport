@@ -18,7 +18,6 @@ import {
   FileUp,
 } from 'lucide-react';
 import { runTesseractOcr, preprocessImageForOcr, OcrProgressUpdate } from '@/services/tesseractOcrService';
-import { scanPassport } from '@/services/geminiService';
 import { openUnifiedImport } from '@/lib/unifiedImportHub';
 import { verifyOcrPassportAgainstWatchlist, WatchlistVerificationResult } from '@/lib/ocrWatchlistGuard';
 import { isStrictValidPersonRecord } from '@/lib/nameSanitizer';
@@ -154,43 +153,8 @@ export const CameraScanner: React.FC<CameraScannerProps> = ({ isOpen, onClose, o
         { skipSyntheticFallback: true }
       );
 
-      let finalData: Partial<Traveler> = { ...ocrResult.traveler };
-      setOcrEngineUsed(ocrResult.engine === 'tesseract' ? 'Tesseract.js OCR' : 'قارئ الأكواد ICAO 9303');
-
-      // 2. If online and key fields are still missing, refine with Vision AI
-      if (window.navigator.onLine && (!finalData.firstName || !finalData.idNumber || !finalData.birthDate)) {
-        try {
-          const aiData: any = await scanPassport(imageDataUrl, 'image/jpeg');
-          if (aiData && (aiData.firstName || aiData.fullName || aiData.idNumber || aiData.passportNumber)) {
-            const birthDate = aiData.dateOfBirth || aiData.birthDate || finalData.birthDate;
-            const birthYear = birthDate && /^\d{4}/.test(birthDate) ? parseInt(birthDate.slice(0, 4), 10) : 0;
-            const computedAge =
-              birthYear > 1900 ? Math.max(0, new Date().getFullYear() - birthYear) : finalData.age;
-            finalData = {
-              ...finalData,
-              firstName: aiData.firstName || finalData.firstName,
-              secondName: aiData.secondName || finalData.secondName,
-              thirdName: aiData.thirdName || finalData.thirdName,
-              fourthName: aiData.fourthName || finalData.fourthName,
-              lastName: aiData.lastName || finalData.lastName,
-              passportName: aiData.passportName || finalData.passportName,
-              idNumber: aiData.idNumber || aiData.passportNumber || finalData.idNumber,
-              country: aiData.nationality || finalData.country || 'اليمن',
-              governorate: aiData.governorate || finalData.governorate,
-              profession: aiData.profession || finalData.profession,
-              placeOfIssue: aiData.placeOfIssue || finalData.placeOfIssue,
-              issueDate: aiData.issueDate || finalData.issueDate,
-              expiryDate: aiData.expiryDate || finalData.expiryDate,
-              birthDate,
-              gender: aiData.gender || finalData.gender,
-              age: computedAge,
-            };
-            setOcrEngineUsed('Tesseract.js + AI Vision');
-          }
-        } catch (aiErr) {
-          console.warn('Gemini online refine skipped/offline:', aiErr);
-        }
-      }
+      const finalData: Partial<Traveler> = { ...ocrResult.traveler };
+      setOcrEngineUsed(ocrResult.engine === 'tesseract' ? 'Tesseract.js OCR (محلي)' : 'قارئ الأكواد ICAO 9303');
 
       const fullExtractedName = [
         finalData.firstName,

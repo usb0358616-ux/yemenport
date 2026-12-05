@@ -264,7 +264,76 @@ export const FIELD_SYNONYMS = {
     'point of entry'
   ],
 
-  // الوكالة أو الكفيل أو جهة العمل أو المنظمة
+  // تاريخ إدخال البيانات في المنظومة
+  entryDate: [
+    'تاريخ الإدخال',
+    'تاريخ الادخال',
+    'تاريخ القيد',
+    'تاريخ التسجيل',
+    'تاريخ الإدراج',
+    'data entry date',
+    'entry date',
+    'entered at',
+    'record date'
+  ],
+
+  // بيانات الكفيل / الضامن المحلي
+  sponsorName: [
+    'اسم الكفيل',
+    'إسم الكفيل',
+    'الكفيل',
+    'اسم الكفيل المحلي',
+    'الكفيل المحلي',
+    'اسم الضامن',
+    'إسم الضامن',
+    'الضامن',
+    'كفيل الوافد',
+    'sponsor name',
+    'local sponsor',
+    'guarantor name',
+    'guarantor',
+    'sponsor'
+  ],
+
+  sponsorPhone: [
+    'رقم هاتف الكفيل',
+    'هاتف الكفيل',
+    'جوال الكفيل',
+    'موبايل الكفيل',
+    'تلفون الكفيل',
+    'رقم الكفيل',
+    'هاتف الضامن',
+    'جوال الضامن',
+    'رقم الضامن',
+    'sponsor phone',
+    'sponsor mobile',
+    'guarantor phone'
+  ],
+
+  sponsorNationalId: [
+    'رقم هوية الكفيل',
+    'هوية الكفيل',
+    'رقم بطاقة الكفيل',
+    'بطاقة الكفيل',
+    'الرقم الوطني للكفيل',
+    'هوية الضامن',
+    'رقم هوية الضامن',
+    'sponsor national id',
+    'sponsor id',
+    'guarantor id'
+  ],
+
+  sponsorAddress: [
+    'عنوان الكفيل',
+    'سكن الكفيل',
+    'مقر الكفيل',
+    'موقع الكفيل',
+    'عنوان الضامن',
+    'sponsor address',
+    'guarantor address'
+  ],
+
+  // الوكالة أو جهة العمل أو المنظمة
   agency: [
     'اسم الوكالة',
     'إسم الوكالة',
@@ -279,8 +348,6 @@ export const FIELD_SYNONYMS = {
     'شركة الطيران',
     'الناقل',
     'جهة العمل',
-    'اسم الكفيل',
-    'الكفيل',
     'المنشأة',
     'المنظمة',
     'agency',
@@ -291,7 +358,6 @@ export const FIELD_SYNONYMS = {
     'carrier',
     'travel agent',
     'travel agency',
-    'sponsor',
     'employer'
   ],
 
@@ -543,12 +609,17 @@ export const FIELD_SYNONYMS = {
   ]
 };
 
-// أولوية ربط الحقول: الأدق أولاً (تواريخ الميلاد/الإصدار/الانتهاء، اسم الجواز، حالة الجواز، المهنة، التأشيرة) قبل الحقول الأعم
+// أولوية ربط الحقول: الأدق أولاً (تاريخ الإدخال، بيانات الكفيل، تواريخ الميلاد/الإصدار/الانتهاء، اسم الجواز...) قبل الحقول الأعم
 const FIELD_MATCH_PRIORITY: (keyof typeof FIELD_SYNONYMS)[] = [
   'serialNumber',
+  'entryDate',
   'birthDate',
   'issueDate',
   'expiryDate',
+  'sponsorPhone',
+  'sponsorNationalId',
+  'sponsorAddress',
+  'sponsorName',
   'passportName',
   'passportStatus',
   'nationalId',

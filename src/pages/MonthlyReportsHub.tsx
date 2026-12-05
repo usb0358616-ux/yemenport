@@ -15,6 +15,7 @@ import {
   cleanArabicText
 } from '@/lib/storage';
 import { SOVEREIGN_DATA_UPDATED_EVENT } from '@/lib/unifiedImportHub';
+import { kvGet, kvSet } from '@/lib/sovereignStorageBackend';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -59,19 +60,19 @@ export const MonthlyReportsHub = () => {
   }, []);
 
   const [signatories, setSignatories] = useState({
-    preparer: localStorage.getItem('report_preparer') || 'ضابط الإحصاء والمعلومات',
-    operations: localStorage.getItem('report_operations') || 'مدير غرفة العمليات والسيطرة المركزية (صنعاء)',
+    preparer: kvGet('report_preparer') || 'ضابط الإحصاء والمعلومات',
+    operations: kvGet('report_operations') || 'مدير غرفة العمليات والسيطرة المركزية (صنعاء)',
     director:
-      localStorage.getItem('config_director_name') ||
-      localStorage.getItem('report_director') ||
+      kvGet('config_director_name') ||
+      kvGet('report_director') ||
       'مدير عام المنافذ والرقابة الحدودية'
   });
   const [signatoriesDialogOpen, setSignatoriesDialogOpen] = useState(false);
 
   const handleSaveSignatories = () => {
-    localStorage.setItem('report_preparer', signatories.preparer);
-    localStorage.setItem('report_operations', signatories.operations);
-    localStorage.setItem('report_director', signatories.director);
+    kvSet('report_preparer', signatories.preparer);
+    kvSet('report_operations', signatories.operations);
+    kvSet('report_director', signatories.director);
     setSignatoriesDialogOpen(false);
     toast.success('تم حفظ أسماء ورتب المسؤولين الموقعين على التقرير بنجاح');
   };

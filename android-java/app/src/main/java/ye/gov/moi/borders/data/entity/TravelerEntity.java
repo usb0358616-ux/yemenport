@@ -64,6 +64,12 @@ public class TravelerEntity {
 
     public String portName = "";
     public String photoPath = "";
+    public String entryDate = "";
+    public String sourceFileName = "";
+    public String sponsorName = "";
+    public String sponsorPhone = "";
+    public String sponsorNationalId = "";
+    public String sponsorAddress = "";
     public String additionalInfo = "";
     public String createdAt = "";
     public String updatedAt = "";

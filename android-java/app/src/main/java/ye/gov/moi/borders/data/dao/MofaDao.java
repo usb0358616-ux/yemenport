@@ -69,4 +69,16 @@ public interface MofaDao {
 
     @Query("SELECT COUNT(*) FROM mofa_cargo_items")
     int countCargoItems();
+
+    @Query("DELETE FROM mofa_cargo_items")
+    void deleteAllCargo();
+
+    @Query("DELETE FROM mofa_flight_legs")
+    void deleteAllLegs();
+
+    @Query("DELETE FROM mofa_beneficiaries")
+    void deleteAllBeneficiaries();
+
+    @Query("DELETE FROM mofa_requests")
+    void deleteAllRequests();
 }

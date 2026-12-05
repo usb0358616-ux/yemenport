@@ -3,9 +3,13 @@ package ye.gov.moi.borders.engine;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -194,8 +198,41 @@ public class RbacManager {
         return perms != null && perms.contains(permission);
     }
 
+    public static String sha256Hex(String input) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest((input == null ? "" : input).getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                hex.append(String.format(Locale.US, "%02x", b & 0xff));
+            }
+            return hex.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    public static String computeAuditEntryHash(AuditLogEntity log, String prevHash) {
+        String safePrev = (prevHash == null || prevHash.isEmpty()) ? "GENESIS" : prevHash;
+        String payload = safePrev
+            + "|" + (log.id == null ? "" : log.id)
+            + "|" + (log.timestamp == null ? "" : log.timestamp)
+            + "|" + (log.officerUsername == null ? "" : log.officerUsername)
+            + "|" + (log.action == null ? "" : log.action)
+            + "|" + (log.targetModule == null ? "" : log.targetModule)
+            + "|" + (log.targetRecordId == null ? "" : log.targetRecordId)
+            + "|" + (log.details == null ? "" : log.details);
+        return sha256Hex(payload);
+    }
+
     public static void logAudit(Context context, String username, String name, String role,
                                 String port, String action, String module, String recordId, String details) {
+        AppDatabase db = AppDatabase.getInstance(context);
+        AuditLogEntity latest = db.userAndAuditDao().getLatestAuditLog();
+        String prevHash = (latest != null && latest.entryHash != null && !latest.entryHash.isEmpty())
+            ? latest.entryHash
+            : "GENESIS";
+
         AuditLogEntity log = new AuditLogEntity();
         log.id = "log-" + UUID.randomUUID().toString().substring(0, 12);
         log.timestamp = SovereignSeedManager.nowIso();
@@ -207,6 +244,64 @@ public class RbacManager {
         log.targetModule = module;
         log.targetRecordId = recordId == null ? "" : recordId;
         log.details = details == null ? "" : details;
-        AppDatabase.getInstance(context).userAndAuditDao().insertAuditLog(log);
+        log.prevHash = prevHash;
+        log.entryHash = computeAuditEntryHash(log, prevHash);
+        db.userAndAuditDao().insertAuditLog(log);
+    }
+
+    public static class AuditChainStatus {
+        public final boolean valid;
+        public final int totalChecked;
+        public final int chainedCount;
+        public final String message;
+
+        public AuditChainStatus(boolean valid, int totalChecked, int chainedCount, String message) {
+            this.valid = valid;
+            this.totalChecked = totalChecked;
+            this.chainedCount = chainedCount;
+            this.message = message;
+        }
+    }
+
+    public static AuditChainStatus verifyAuditLogChain(Context context) {
+        List<AuditLogEntity> logsAsc = AppDatabase.getInstance(context).userAndAuditDao().getAllAuditLogsAsc();
+        if (logsAsc == null || logsAsc.isEmpty()) {
+            return new AuditChainStatus(true, 0, 0, "سجل التدقيق فارغ — السلسلة سليمة.");
+        }
+        String lastVerifiedHash = null;
+        int chained = 0;
+        for (int i = 0; i < logsAsc.size(); i++) {
+            AuditLogEntity row = logsAsc.get(i);
+            if (row.entryHash == null || row.entryHash.isEmpty()) continue;
+            chained++;
+            String expectedPrev = (lastVerifiedHash != null) ? lastVerifiedHash : "GENESIS";
+            if (!expectedPrev.equals(row.prevHash) && i > 0) {
+                return new AuditChainStatus(
+                    false,
+                    logsAsc.size(),
+                    chained,
+                    "انقطاع في ارتباط سلسلة SHA-256 عند السجل #" + (i + 1) + " (" + row.id + ")"
+                );
+            }
+            String expectedHash = computeAuditEntryHash(row, row.prevHash);
+            if (!expectedHash.equals(row.entryHash)) {
+                return new AuditChainStatus(
+                    false,
+                    logsAsc.size(),
+                    chained,
+                    "تعديل غير مصرح به في بصمة السجل #" + (i + 1) + " (" + row.id + ")"
+                );
+            }
+            lastVerifiedHash = row.entryHash;
+        }
+        if (chained == 0) {
+            return new AuditChainStatus(true, logsAsc.size(), 0, "لا توجد سجلات موقعة بعد — السجلات الجديدة ستُوقع تلقائياً بـ SHA-256.");
+        }
+        return new AuditChainStatus(
+            true,
+            logsAsc.size(),
+            chained,
+            "تم التحقق من سلامة " + chained + " سجل تدقيق موقع بسلسلة SHA-256 بنجاح."
+        );
     }
 }

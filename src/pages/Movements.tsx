@@ -27,7 +27,7 @@ import {
 import { VoiceDictationButton } from '@/components/VoiceDictationButton';
 import { MapsGroundingModal } from '@/components/MapsGroundingPanel';
 import { UnifiedCommonFieldsSection } from '@/components/UnifiedCommonFieldsSection';
-import { syncUnifiedCommonFields } from '@/lib/unifiedRecordFields';
+import { syncUnifiedCommonFields, getTodayIsoDate } from '@/lib/unifiedRecordFields';
 
 const MOVEMENT_DRAFT_KEY = 'movement_new_v1';
 
@@ -40,11 +40,16 @@ const emptyMovement = (): Partial<Movement> => ({
   departureTime: new Date().toISOString().slice(0, 16),
   expectedReturnTime: '',
   status: 'خروج',
+  entryDate: getTodayIsoDate(),
   nationalId: '',
   phone: '',
   governorate: 'صنعاء',
   portName: '',
   investigatingOfficer: '',
+  sponsorName: '',
+  sponsorPhone: '',
+  sponsorNationalId: '',
+  sponsorAddress: '',
   notes: ''
 });
 
@@ -124,10 +129,14 @@ const Movements = () => {
     }
 
     const now = new Date().toISOString();
-    const normalizedForm = syncUnifiedCommonFields(form, {
-      nameKey: 'driverName',
-      docNumberKey: 'plateNumber'
-    });
+    const normalizedForm = syncUnifiedCommonFields(
+      form,
+      {
+        nameKey: 'driverName',
+        docNumberKey: 'plateNumber'
+      },
+      { enrichAdditionalInfo: true }
+    );
     let updated: Movement[];
 
     if (editing) {
@@ -298,6 +307,10 @@ const Movements = () => {
                   القوة: <strong>{m.personnelCount} أفراد</strong>
                 </div>
                 <div className="col-span-2 truncate">المهمة: {m.mission}</div>
+                <div className="col-span-2 flex flex-wrap justify-between gap-1 text-[10px] text-slate-500">
+                  <span>تاريخ الإدخال: <strong className="font-mono">{m.entryDate || m.createdAt?.slice(0, 10) || '-'}</strong></span>
+                  {m.sponsorName && <span>الكفيل/الجهة: <strong>{m.sponsorName}</strong></span>}
+                </div>
               </div>
               <div className="flex items-center justify-end gap-1.5 pt-1 border-t">
                 {m.status === 'خروج' && (

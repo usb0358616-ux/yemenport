@@ -68,4 +68,7 @@ public interface TravelerDao {
 
     @Query("DELETE FROM travelers WHERE id = :id")
     void deleteById(String id);
+
+    @Query("DELETE FROM travelers")
+    void deleteAll();
 }

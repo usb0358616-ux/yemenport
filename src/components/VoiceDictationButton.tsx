@@ -2,7 +2,6 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Mic, Square, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
-import { transcribeAudioWithGemini } from '@/services/geminiService';
 
 interface VoiceDictationButtonProps {
   onTranscript: (text: string) => void;
@@ -15,12 +14,10 @@ interface VoiceDictationButtonProps {
 
 /**
  * Reusable Arabic Voice Dictation button for officers.
- * Uses MediaRecorder -> /api/gemini/transcribe-audio (gemini-3.5-transcribe) when online,
- * with graceful fallback to browser Web Speech API when offline/standalone.
+ * Runs natively on browser Web Speech API (SpeechRecognition) with ZERO API key required.
  */
 export const VoiceDictationButton: React.FC<VoiceDictationButtonProps> = ({
   onTranscript,
-  contextHint,
   label = 'إملاء صوتي',
   size = 'xs',
   className = '',
@@ -30,26 +27,19 @@ export const VoiceDictationButton: React.FC<VoiceDictationButtonProps> = ({
   const [recordingState, setRecordingState] = useState<'idle' | 'recording' | 'transcribing'>('idle');
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
   const speechRecRef = useRef<any>(null);
   const timerRef = useRef<number | null>(null);
 
-  const clearTimerAndStream = () => {
+  const clearTimer = () => {
     if (timerRef.current) {
       window.clearInterval(timerRef.current);
       timerRef.current = null;
-    }
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
     }
   };
 
   useEffect(() => {
     return () => {
-      clearTimerAndStream();
+      clearTimer();
       try {
         speechRecRef.current?.stop?.();
       } catch {
@@ -58,26 +48,27 @@ export const VoiceDictationButton: React.FC<VoiceDictationButtonProps> = ({
     };
   }, []);
 
-  const blobToBase64 = (blob: Blob): Promise<string> =>
-    new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const res = typeof reader.result === 'string' ? reader.result : '';
-        const commaIndex = res.indexOf(',');
-        resolve(commaIndex !== -1 ? res.slice(commaIndex + 1) : res);
-      };
-      reader.onerror = reject;
-      reader.readAsDataURL(blob);
-    });
+  const handleToggleRecording = () => {
+    if (recordingState === 'transcribing') return;
 
-  const startWebSpeechFallback = () => {
+    if (recordingState === 'recording') {
+      try {
+        speechRecRef.current?.stop?.();
+      } catch {
+        // ignore
+      }
+      setRecordingState('idle');
+      clearTimer();
+      return;
+    }
+
     const SpeechRecognitionCtor =
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
     if (!SpeechRecognitionCtor) {
       toast({
-        title: 'الإملاء الصوتي غير متاح أوفلاين',
-        description: 'يتطلب التفريغ الصوتي السحابي الاتصال بالخادم، أو متصفحاً يدعم الإملاء المحلي.',
+        title: 'الإملاء الصوتي غير مدعوم في هذا المتصفح',
+        description: 'يرجى استخدام متصفح حديث يدعم SpeechRecognition أو الكتابة مباشرة.',
         variant: 'destructive',
       });
       setRecordingState('idle');
@@ -99,14 +90,21 @@ export const VoiceDictationButton: React.FC<VoiceDictationButtonProps> = ({
         }
       };
 
-      rec.onerror = () => {
+      rec.onerror = (ev: any) => {
         setRecordingState('idle');
-        clearTimerAndStream();
+        clearTimer();
+        if (ev?.error === 'not-allowed' || ev?.error === 'service-not-allowed') {
+          toast({
+            title: 'إذن الميكروفون مرفوض',
+            description: 'يرجى السماح للمتصفح بالوصول إلى الميكروفون لاستخدام الإملاء الصوتي.',
+            variant: 'destructive',
+          });
+        }
       };
 
       rec.onend = () => {
         setRecordingState('idle');
-        clearTimerAndStream();
+        clearTimer();
       };
 
       setRecordingState('recording');
@@ -115,112 +113,7 @@ export const VoiceDictationButton: React.FC<VoiceDictationButtonProps> = ({
       rec.start();
     } catch {
       setRecordingState('idle');
-      clearTimerAndStream();
-    }
-  };
-
-  const handleToggleRecording = async () => {
-    if (recordingState === 'transcribing') return;
-
-    if (recordingState === 'recording') {
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-        mediaRecorderRef.current.stop();
-      } else if (speechRecRef.current) {
-        speechRecRef.current.stop();
-      } else {
-        setRecordingState('idle');
-        clearTimerAndStream();
-      }
-      return;
-    }
-
-    // Check if running completely offline without server or MediaRecorder
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      startWebSpeechFallback();
-      return;
-    }
-
-    if (!navigator.onLine) {
-      startWebSpeechFallback();
-      return;
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      streamRef.current = stream;
-
-      const preferredTypes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
-      const chosenMime = preferredTypes.find((t) => MediaRecorder.isTypeSupported?.(t)) || '';
-
-      const recorder = chosenMime
-        ? new MediaRecorder(stream, { mimeType: chosenMime })
-        : new MediaRecorder(stream);
-
-      mediaRecorderRef.current = recorder;
-      chunksRef.current = [];
-
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          chunksRef.current.push(ev.data);
-        }
-      };
-
-      recorder.onstop = async () => {
-        const mimeType = recorder.mimeType || chosenMime || 'audio/webm';
-        clearTimerAndStream();
-
-        const audioBlob = new Blob(chunksRef.current, { type: mimeType });
-        chunksRef.current = [];
-
-        if (audioBlob.size < 250) {
-          setRecordingState('idle');
-          return;
-        }
-
-        setRecordingState('transcribing');
-        try {
-          const base64 = await blobToBase64(audioBlob);
-          const result = await transcribeAudioWithGemini(base64, mimeType, contextHint);
-          if (result.success && result.text) {
-            onTranscript(result.text);
-            toast({
-              title: 'تم التفريغ الصوتي بدقة',
-              description: 'تم تحويل التسجيل الصوتي وإدراجه في الحقل بنجاح.',
-            });
-          } else {
-            toast({
-              title: 'تعذر التفريغ الصوتي',
-              description: result.error || 'حاول التحدث بوضوح أو التحقق من اتصال الخادم.',
-              variant: 'destructive',
-            });
-          }
-        } catch {
-          toast({
-            title: 'خطأ في معالجة الصوت',
-            description: 'يرجى المحاولة مرة أخرى أو الكتابة مباشرة.',
-            variant: 'destructive',
-          });
-        } finally {
-          setRecordingState('idle');
-        }
-      };
-
-      setRecordingState('recording');
-      setElapsedSeconds(0);
-      timerRef.current = window.setInterval(() => setElapsedSeconds((s) => s + 1), 1000);
-      recorder.start();
-    } catch (err: any) {
-      clearTimerAndStream();
-      setRecordingState('idle');
-      const isPermissionDenied =
-        err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError';
-      toast({
-        title: isPermissionDenied ? 'إذن الميكروفون مرفوض' : 'تعذر تشغيل الميكروفون',
-        description: isPermissionDenied
-          ? 'يرجى السماح للمتصفح بالوصول إلى الميكروفون لاستخدام الإملاء الصوتي.'
-          : 'تأكد من توصيل الميكروفون أو تفعيل الإذن.',
-        variant: 'destructive',
-      });
+      clearTimer();
     }
   };
 
@@ -231,22 +124,17 @@ export const VoiceDictationButton: React.FC<VoiceDictationButtonProps> = ({
   return (
     <Button
       type="button"
-      size={size}
       variant={recordingState === 'recording' ? 'destructive' : 'outline'}
+      size={size === 'xs' ? 'sm' : size}
       disabled={disabled || recordingState === 'transcribing'}
       onClick={handleToggleRecording}
-      className={`gap-1.5 whitespace-nowrap shrink-0 font-bold ${
-        recordingState === 'idle'
-          ? 'border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-indigo-800'
-          : ''
-      } ${className}`}
-      title="تسجيل صوتي وتفريغ تلقائي بالذكاء الاصطناعي"
+      className={`gap-1.5 font-medium ${size === 'xs' ? 'h-7 px-2.5 text-[11px]' : ''} ${className}`}
+      title="إملاء صوتي مباشر بالعربية (بدون مفتاح)"
     >
       {recordingState === 'recording' ? (
         <>
-          <Square className="h-3.5 w-3.5 fill-current animate-pulse" />
-          <span className="font-mono tabular-nums">{formattedTime}</span>
-          <span>إيقاف وتفريغ</span>
+          <Square className="h-3 w-3 fill-current animate-pulse" />
+          <span>إيقاف ({formattedTime})</span>
         </>
       ) : recordingState === 'transcribing' ? (
         <>
@@ -255,7 +143,7 @@ export const VoiceDictationButton: React.FC<VoiceDictationButtonProps> = ({
         </>
       ) : (
         <>
-          <Mic className="h-3.5 w-3.5" />
+          <Mic className="h-3.5 w-3.5 text-emerald-600" />
           <span>{label}</span>
         </>
       )}

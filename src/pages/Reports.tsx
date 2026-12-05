@@ -70,7 +70,7 @@ import {
 import { VoiceDictationButton } from '@/components/VoiceDictationButton';
 import { MapsGroundingModal } from '@/components/MapsGroundingPanel';
 import { UnifiedCommonFieldsSection } from '@/components/UnifiedCommonFieldsSection';
-import { syncUnifiedCommonFields } from '@/lib/unifiedRecordFields';
+import { syncUnifiedCommonFields, getTodayIsoDate } from '@/lib/unifiedRecordFields';
 
 import { hasPermission } from '@/lib/rbac';
 
@@ -97,6 +97,11 @@ const emptyReportForm = (): Partial<Report> => ({
   governorate: 'صنعاء',
   portName: '',
   investigatingOfficer: '',
+  entryDate: getTodayIsoDate(),
+  sponsorName: '',
+  sponsorPhone: '',
+  sponsorNationalId: '',
+  sponsorAddress: '',
   notes: '',
   attachments: [],
   linkedTravelerIds: []
@@ -243,13 +248,15 @@ const Reports = () => {
     const normalizedForm = syncUnifiedCommonFields(
       {
         ...form,
+        entryDate: form.entryDate || getTodayIsoDate(),
         suspectFullName: form.suspectFullName || form.fullName,
         suspectPassportNumber: form.suspectPassportNumber || form.passportOrIdNumber
       },
       {
         nameKey: 'suspectFullName',
         docNumberKey: 'suspectPassportNumber'
-      }
+      },
+      { enrichAdditionalInfo: true }
     );
     let updated: Report[];
     if (editing) {
@@ -601,6 +608,12 @@ const Reports = () => {
                           {r.transportDetails?.plateNumber && (
                             <span className="text-[11px] text-slate-600 font-mono mt-1">
                               المركبة: {r.transportDetails.plateNumber} — السائق: {r.transportDetails.driverName}
+                            </span>
+                          )}
+                          {(r.entryDate || r.sponsorName) && (
+                            <span className="text-[11px] text-slate-500 mt-1">
+                              {r.entryDate ? `إدخال: ${r.entryDate}` : ''}
+                              {r.sponsorName ? ` · الكفيل: ${r.sponsorName}` : ''}
                             </span>
                           )}
                         </div>

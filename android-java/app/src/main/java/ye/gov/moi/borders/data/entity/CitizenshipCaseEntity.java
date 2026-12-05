@@ -33,6 +33,13 @@ public class CitizenshipCaseEntity {
     public String phone = "";
     public String governorate = "";
     public String portName = "";
+    public String entryDate = "";
+    public String sourceFileName = "";
+    public String sponsorName = "";
+    public String sponsorPhone = "";
+    public String sponsorNationalId = "";
+    public String sponsorAddress = "";
+    public String additionalInfo = "";
     public String notes = "";
     public String createdAt = "";
     public String updatedAt = "";

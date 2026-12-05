@@ -28,4 +28,6 @@ public class AuditLogEntity {
     public String targetRecordId = "";
     public String details = "";
     public String deviceInfo = "Android Offline Terminal";
+    public String prevHash = "";
+    public String entryHash = "";
 }

@@ -67,7 +67,9 @@ public class TravelersAdapter extends RecyclerView.Adapter<TravelersAdapter.VH> 
         StringBuilder meta = new StringBuilder();
         if (t.center != null && !t.center.isEmpty()) meta.append("المنفذ: ").append(t.center).append("  ");
         if (t.agency != null && !t.agency.isEmpty()) meta.append("• الوكالة: ").append(t.agency).append("  ");
-        if (t.destination != null && !t.destination.isEmpty()) meta.append("• الوجهة: ").append(t.destination);
+        if (t.sponsorName != null && !t.sponsorName.isEmpty()) meta.append("• الكفيل: ").append(t.sponsorName).append("  ");
+        if (t.destination != null && !t.destination.isEmpty()) meta.append("• الوجهة: ").append(t.destination).append("  ");
+        if (t.entryDate != null && !t.entryDate.isEmpty()) meta.append("• تاريخ الإدخال: ").append(t.entryDate);
         h.tvMeta.setText(meta.length() == 0 ? "سجل مسافر موثق" : meta.toString());
 
         h.itemView.setOnClickListener(v -> {

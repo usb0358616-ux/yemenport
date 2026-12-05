@@ -60,6 +60,8 @@ import type {
 
 import { UnifiedImportCategory } from '../lib/unifiedImportHub';
 import { MofaVisaRequest } from '../lib/types';
+import type { RawSheetData, RejectedImportRow } from '../lib/rawSheetInspector';
+import type { BatchImportDefaults } from '../lib/importProfileStore';
 
 export interface ExtractedEntities {
   serialNumber?: string;
@@ -125,13 +127,23 @@ export interface InsightFileItem {
   isHandwritten?: boolean;
   appliedBrainCorrections?: Array<{ from: string; to: string }>;
   originalRecords?: any[];
+  // Real raw sheet & mapping workflow state
+  rawSheets?: RawSheetData[];
+  activeSheetIndex?: number;
+  headerRowIndex?: number;
+  columnMappings?: Record<string, string>;
+  batchDefaults?: BatchImportDefaults;
+  rejectedRows?: RejectedImportRow[];
+  matchedProfileName?: string;
+  sourcePreviewUrls?: string[];
+  categoryLocked?: boolean;
 }
 
 interface InsightSuggestionViewProps {
   selectedFile: InsightFileItem | null;
   onUpdateCategory: (fileId: string, category: string, moduleName: string) => void;
   onOpenSmartMapping: (file: InsightFileItem) => void;
-  onOpenReviewStage?: (file: InsightFileItem) => void;
+  onOpenReviewStage?: (file: InsightFileItem, initialTab?: 'records' | 'details' | 'columns' | 'rejected') => void;
   onInstantImport: (file: InsightFileItem) => void;
   onReanalyze?: (file: InsightFileItem) => void;
   onStartStagedAnalysis?: () => void;
@@ -241,17 +253,31 @@ export const InsightSuggestionView: React.FC<InsightSuggestionViewProps> = ({
                 <CheckCircle2 className="h-4 w-4 sm:h-5 sm:w-5 text-emerald-500 shrink-0" />
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-1.5 mt-1">
-              <Badge variant="outline" className="text-[10px] font-bold text-slate-500 border-slate-200 bg-white dark:bg-slate-800">
-                الحجم: {formatSize(selectedFile.size)}
-              </Badge>
-              <Badge variant="outline" className="text-[10px] font-bold text-slate-500 border-slate-200 bg-white dark:bg-slate-800">
-                الصيغة: {selectedFile.type.toUpperCase()}
-              </Badge>
+            <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] font-bold text-slate-500">
+              <span>{formatSize(selectedFile.size)}</span>
+              <span>·</span>
+              <span>{selectedFile.type.toUpperCase()}</span>
               {selectedFile.recordsCount !== undefined && (
-                <Badge className="bg-primary/10 text-primary border-primary/20 text-[10px] font-bold">
-                  {selectedFile.recordsCount} سجل مكتشف
-                </Badge>
+                <>
+                  <span>·</span>
+                  <span className="text-primary tabular-nums">{selectedFile.recordsCount} سجل جاهز</span>
+                </>
+              )}
+              {(selectedFile.rejectedRows?.length || 0) > 0 && (
+                <>
+                  <span>·</span>
+                  <span className="text-amber-700 dark:text-amber-400 tabular-nums">
+                    {selectedFile.rejectedRows!.length} مستبعد للمراجعة
+                  </span>
+                </>
+              )}
+              {selectedFile.matchedProfileName && (
+                <>
+                  <span>·</span>
+                  <span className="text-emerald-700 dark:text-emerald-400">
+                    قالب: {selectedFile.matchedProfileName}
+                  </span>
+                </>
               )}
             </div>
           </div>
@@ -813,19 +839,48 @@ export const InsightSuggestionView: React.FC<InsightSuggestionViewProps> = ({
           )}
         </section>
 
-        {/* Zero-Fake-Data Gate Notice: Rejected Incomplete Rows */}
-        {typeof selectedFile.rejectedInvalidCount === 'number' && selectedFile.rejectedInvalidCount > 0 && (
-          <section className="p-3.5 rounded-2xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-300/80 dark:border-amber-800 flex items-center gap-3 text-xs">
-            <div className="p-2 rounded-xl bg-amber-500 text-white shrink-0">
-              <AlertTriangle className="h-4 w-4" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="font-black text-amber-900 dark:text-amber-200">
-                بوابة التحقق الصارمة — استبعاد {selectedFile.rejectedInvalidCount} صف / سجل غير مكتمل
+        {/* Department-Aware Gate Notice: Rejected / Incomplete Rows with Direct Review Action */}
+        {((selectedFile.rejectedRows?.length || 0) > 0 ||
+          (typeof selectedFile.rejectedInvalidCount === 'number' && selectedFile.rejectedInvalidCount > 0)) && (
+          <section className="p-3.5 rounded-2xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-300/80 dark:border-amber-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <div className="flex items-start gap-3 flex-1 min-w-0">
+              <div className="p-2 rounded-xl bg-amber-500 text-white shrink-0">
+                <AlertTriangle className="h-4 w-4" />
               </div>
-              <p className="text-[11px] text-amber-800/90 dark:text-amber-300/90 mt-0.5">
-                تم استبعاد الصفوف التي لا تحتوي على رقم جواز صالح أو اسم إنسان مكتمل (مثل الصفوف الفارغة أو الأرقام الوهمية) ولن يتم إدراج أي بيانات غير حقيقية في الحقول.
-              </p>
+              <div className="flex-1 min-w-0">
+                <div className="font-black text-amber-900 dark:text-amber-200 tabular-nums">
+                  تنبيه بوابة التحقق — يوجد{' '}
+                  {selectedFile.rejectedRows?.length || selectedFile.rejectedInvalidCount} صف مستبعد أو ناقص البيانات
+                </div>
+                <p className="text-[11px] text-amber-800/90 dark:text-amber-300/90 mt-0.5">
+                  لم يتم حذف هذه الصفوف صامتاً؛ يمكنك مراجعة أسباب استبعادها وتعديل حقولها الناقصة وإدراجها في الجاهزة، أو تعديل صف العناوين ومطابقة الأعمدة.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              {onOpenReviewStage && (selectedFile.rejectedRows?.length || 0) > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => onOpenReviewStage(selectedFile, 'rejected')}
+                  className="rounded-xl text-xs font-black gap-1.5 bg-amber-600 hover:bg-amber-700 text-white h-8"
+                >
+                  <ClipboardEdit className="h-3.5 w-3.5" />
+                  <span>مراجعة المستبعدات ({selectedFile.rejectedRows!.length})</span>
+                </Button>
+              )}
+              {selectedFile.type === 'excel' && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onOpenSmartMapping(selectedFile)}
+                  className="rounded-xl text-xs font-bold gap-1.5 border-amber-400 bg-white dark:bg-slate-900 text-amber-900 dark:text-amber-200 h-8"
+                >
+                  <ArrowLeftRight className="h-3.5 w-3.5" />
+                  <span>ضبط صف العناوين والأعمدة</span>
+                </Button>
+              )}
             </div>
           </section>
         )}
